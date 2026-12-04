@@ -12,7 +12,8 @@
     watchlist: [],
     journal: [],
     manualPrices: {},
-    alertState: {}
+    alertState: {},
+    sim: null
   });
 
   function load() {

@@ -96,5 +96,30 @@
     line(ctx, data, x, y, css('--accent'), 1.5);
   }
 
-  window.Charts = { priceChart, rsiChart };
+  /** Mehrere Linien mit Datumsachse. series: [{ data:[…], color, width }] */
+  function multiLine(canvas, labels, series) {
+    const { ctx, w, h } = setup(canvas);
+    const pad = { l: 72, r: 12, t: 10, b: 22 };
+    const n = labels.length;
+    const all = series.flatMap(s => s.data).filter(v => v != null && isFinite(v));
+    if (n < 2 || !all.length) {
+      ctx.fillStyle = css('--ink-soft'); ctx.font = '13px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText('Der Verlauf erscheint, sobald Daten von mindestens zwei Tagen vorliegen.', w / 2, h / 2);
+      return;
+    }
+    let min = Math.min(...all), max = Math.max(...all);
+    const m = (max - min) * 0.1 || max * 0.02 || 1; min -= m; max += m;
+    const x = i => pad.l + (i / (n - 1)) * (w - pad.l - pad.r);
+    const y = v => pad.t + (1 - (v - min) / (max - min)) * (h - pad.t - pad.b);
+    grid(ctx, pad, w, h, min, max, niceTicks(min, max, 4), y);
+    ctx.fillStyle = css('--ink-soft'); ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    const step = Math.max(1, Math.ceil(n / 6));
+    for (let i = 0; i < n; i += step) ctx.fillText(labels[i], x(i), h - pad.b + 6);
+    for (const s of series) {
+      line(ctx, s.data, x, y, s.color, s.width || 2);
+      if (n <= 40) s.data.forEach((v, i) => { if (v != null) { ctx.fillStyle = s.color; ctx.beginPath(); ctx.arc(x(i), y(v), 2.5, 0, Math.PI * 2); ctx.fill(); } });
+    }
+  }
+
+  window.Charts = { priceChart, rsiChart, multiLine };
 })();

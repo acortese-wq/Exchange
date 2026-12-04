@@ -196,3 +196,70 @@ canvas { width: 100%; display: block; }
   .topbar, .tabs { padding-left: 14px; padding-right: 14px; }
   .tagline { display: none; }
 }
+
+/* ================= Übungsdepot ================= */
+.full { width: 100%; margin: 10px 0; }
+.sim-start p { max-width: 800px; }
+.sim-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.sim-toolbar-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.sim-grid { display: grid; grid-template-columns: minmax(300px, 2fr) 3fr; gap: 18px; }
+.sim-grid > .card { margin-bottom: 18px; }
+@media (max-width: 980px) { .sim-grid { grid-template-columns: 1fr; } }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip { background: #21262D; border: 1px solid var(--line); color: var(--ink-soft); border-radius: 999px; padding: 5px 12px; font: inherit; font-size: .85rem; font-weight: 600; cursor: pointer; }
+.chip.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+.instr-list { display: flex; flex-direction: column; gap: 6px; max-height: 560px; overflow-y: auto; padding-right: 4px; }
+.instr { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; text-align: left; background: var(--bg-input); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; color: var(--ink); font: inherit; cursor: pointer; }
+.instr:hover { border-color: var(--ink-soft); }
+.instr.active { border-color: var(--accent); background: var(--accent-soft); }
+.instr .i-name { font-weight: 700; }
+.instr .i-price { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+.instr .i-sub { color: var(--ink-soft); font-size: .78rem; }
+.instr .i-chg { text-align: right; font-size: .78rem; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { background: transparent; border: 0; color: var(--ink-soft); padding: 8px 16px; font: inherit; font-weight: 700; cursor: pointer; }
+.seg button.on-buy { background: var(--up); color: #fff; }
+.seg button.on-sell { background: var(--down); color: #fff; }
+.seg button.on { background: var(--accent); color: #fff; }
+.ticket-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: flex-start; margin-bottom: 12px; }
+.ticket-head .t-price { font-size: 1.6rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.ticket-row { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin: 12px 0; }
+.ticket-row label { flex: 1 1 150px; }
+.explain { background: var(--bg-input); border-left: 3px solid var(--accent); padding: 8px 12px; border-radius: 6px; font-size: .88rem; color: var(--ink-soft); margin: 8px 0; }
+.preview { border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-top: 12px; }
+.preview h3 { margin-bottom: 8px; }
+.cost-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.cost-table td { padding: 4px 0; }
+.cost-table td:last-child { text-align: right; }
+.cost-table tr.total td { border-top: 1px solid var(--line); font-weight: 800; padding-top: 8px; }
+.cost-table tr.minor td { color: var(--ink-soft); font-size: .88rem; }
+.ampel { display: flex; gap: 12px; align-items: flex-start; border-radius: 10px; padding: 12px 14px; margin-top: 12px; }
+.ampel .dot { width: 14px; height: 14px; border-radius: 50%; flex: none; margin-top: 4px; }
+.ampel.green { background: rgba(46,160,67,.1); border: 1px solid rgba(46,160,67,.4); } .ampel.green .dot { background: var(--up); }
+.ampel.yellow { background: rgba(210,153,34,.1); border: 1px solid rgba(210,153,34,.4); } .ampel.yellow .dot { background: var(--warn); }
+.ampel.red { background: rgba(248,81,73,.1); border: 1px solid rgba(248,81,73,.4); } .ampel.red .dot { background: var(--down); }
+.ampel p { margin: 2px 0 0; font-size: .88rem; color: var(--ink-soft); }
+.warnlist { margin: 10px 0 0; padding-left: 18px; font-size: .88rem; }
+.warnlist li { margin-bottom: 4px; }
+.warnlist li.warn { color: var(--warn); }
+.warnlist li.tip { color: var(--ink-soft); }
+.warnlist li.block { color: var(--down); font-weight: 600; }
+.btn-big { width: 100%; padding: 12px; font-size: 1rem; margin-top: 12px; }
+.btn-buy { background: var(--up); border-color: var(--up); color: #fff; }
+.btn-sell { background: var(--down); border-color: var(--down); color: #fff; }
+.approx { color: var(--warn); cursor: help; }
+.term { border-bottom: 1px dotted var(--accent); cursor: help; color: inherit; }
+.term:hover { color: var(--accent); }
+dialog.wide { width: min(820px, 96vw); }
+.lexikon { max-height: 60vh; overflow-y: auto; margin: 0; }
+.lexikon dt { font-weight: 700; margin-top: 12px; color: var(--ink); }
+.lexikon dd { margin: 2px 0 0; color: var(--ink-soft); font-size: .9rem; }
+#dlgTerm p { line-height: 1.6; }
+.cost-bars .bar-row { grid-template-columns: 150px 1fr 110px; }
+.tour { position: fixed; z-index: 200; left: 50%; bottom: 24px; transform: translateX(-50%); width: min(520px, 94vw); background: var(--bg-card); border: 2px solid var(--accent); border-radius: 12px; padding: 16px 18px; box-shadow: 0 10px 40px rgba(0,0,0,.6); }
+.tour h3 { margin: 4px 0 6px; }
+.tour p { margin: 0 0 8px; color: var(--ink-soft); }
+.tour-hl { outline: 3px solid var(--accent) !important; outline-offset: 4px; border-radius: 10px; position: relative; z-index: 150; box-shadow: 0 0 0 9999px rgba(0,0,0,.55); }
+#simKpis { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+#simKpis .kpi-value { font-size: 1.15rem; white-space: nowrap; }
+#tblSimPos td, #tblSimPos th { padding: 8px 7px; }

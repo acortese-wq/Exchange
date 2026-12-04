@@ -21,6 +21,7 @@
 
   <nav class="tabs" role="tablist">
     <button class="tab active" data-tab="portfolio" role="tab">Portfolio</button>
+    <button class="tab" data-tab="sim" role="tab">🎓 Übungsdepot</button>
     <button class="tab" data-tab="signale" role="tab">Signale</button>
     <button class="tab" data-tab="rechner" role="tab">Positionsrechner</button>
     <button class="tab" data-tab="journal" role="tab">Handelsjournal</button>
@@ -91,6 +92,97 @@
           </table>
         </div>
       </details>
+    </section>
+
+    <!-- ============ ÜBUNGSDEPOT (SIMULATION) ============ -->
+    <section id="tab-sim" class="panel">
+      <div id="simStart" class="card sim-start hidden">
+        <h2>🎓 Übungsdepot: Börse üben mit echten Kursen und echten Kosten</h2>
+        <p>Du bekommst virtuelles Geld und handelst damit echte Titel zu aktuellen Börsenkursen: Schweizer und US-Aktien, ETFs und Krypto. Jeder Kauf und Verkauf kostet dich Gebühren wie bei einer Online-Bank (Tarif nach Swissquote-Vorbild). So lernst du ohne Risiko, was sich lohnt und was nicht.</p>
+        <ul class="tips">
+          <li><b>Echtes Geld wird nie bewegt.</b> Alles bleibt in deinem Browser.</li>
+          <li><b>Kosten zählen:</b> Vor jedem Auftrag siehst du, was er dich kostet und ab welchem Kurs du im Plus bist.</li>
+          <li><b>Lernhilfen:</b> Unterstrichene Begriffe <span class="term" data-term="Courtage">wie diesen</span> antippen, dann erscheint eine Erklärung.</li>
+        </ul>
+        <form id="formSimStart" class="form-row mt">
+          <label>Virtuelles Startkapital (CHF) <input type="number" name="capital" value="10000" min="1000" step="1000" required></label>
+          <button class="btn btn-primary" type="submit">Übungsdepot eröffnen</button>
+        </form>
+      </div>
+
+      <div id="simMain" class="hidden">
+        <div id="simHint" class="notice hidden"></div>
+        <div class="sim-toolbar">
+          <span class="muted small" id="simInfo"></span>
+          <div class="sim-toolbar-btns">
+            <button class="btn" type="button" id="btnSimRefresh">⟳ Kurse &amp; Aufträge prüfen</button>
+            <button class="btn" type="button" id="btnLexikon">📖 Lexikon</button>
+            <button class="btn" type="button" id="btnTour">🧭 Einführung</button>
+            <button class="btn" type="button" id="btnTariff">⚙ Gebührentarif</button>
+            <button class="btn btn-danger" type="button" id="btnSimReset">Neu starten</button>
+          </div>
+        </div>
+
+        <div class="kpis" id="simKpis"></div>
+
+        <div class="sim-grid">
+          <div class="card" id="simMarket">
+            <h2>1. Titel auswählen</h2>
+            <div class="chips" id="simCats"></div>
+            <input type="search" id="simSearch" placeholder="Suchen: Name oder Kürzel …" class="full">
+            <div class="instr-list" id="simList"></div>
+          </div>
+          <div class="card" id="simTicket">
+            <h2>2. Auftrag erfassen</h2>
+            <div id="simTicketBody"><p class="muted">Wähle links einen Titel aus.</p></div>
+          </div>
+        </div>
+
+        <div class="card" id="simDepot">
+          <h2>Mein Übungsdepot</h2>
+          <div class="table-wrap">
+            <table class="table" id="tblSimPos">
+              <thead><tr><th>Titel</th><th class="num">Stück</th><th class="num"><span class="term" data-term="Einstandspreis">Einstand</span> total</th><th class="num">Kurs</th><th class="num">Wert CHF</th><th class="num"><span class="term" data-term="Netto-Erlös">Netto bei Verkauf</span></th><th class="num">G/V nach Kosten</th><th></th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <p class="empty hidden" id="simEmpty">Noch keine Titel im Depot. Kaufe deinen ersten Titel oben.</p>
+          <h3 class="mt">Offene Aufträge</h3>
+          <div class="table-wrap">
+            <table class="table" id="tblSimOrders">
+              <thead><tr><th>Erteilt</th><th>Auftrag</th><th>Titel</th><th class="num">Stück</th><th class="num">Bedingung</th><th class="num">Aktueller Kurs</th><th>Gültig bis</th><th></th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <p class="empty hidden" id="simNoOrders">Keine offenen Aufträge.</p>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">
+              <h3>Verlauf: Mein Depot vs. <span class="term" data-term="Benchmark">Schweizer Aktienmarkt</span></h3>
+              <div class="legend"><span><i style="background:var(--accent)"></i>Mein Depot</span><span><i style="background:var(--c-sma200)"></i>Schweizer Markt (gleicher Startbetrag)</span></div>
+            </div>
+            <canvas id="chartSim" height="240"></canvas>
+            <p class="muted small" id="simBenchText"></p>
+          </div>
+          <div class="card">
+            <h3>Was hat mich das Handeln gekostet?</h3>
+            <div id="simCosts"></div>
+          </div>
+        </div>
+
+        <details class="card">
+          <summary><h2 class="inline">Alle Käufe und Verkäufe</h2> <span class="muted small" id="simTxCount"></span></summary>
+          <div class="table-wrap">
+            <table class="table" id="tblSimTx">
+              <thead><tr><th>Zeitpunkt</th><th>Art</th><th>Titel</th><th class="num">Stück</th><th class="num">Kurs</th><th class="num">Kurswert CHF</th><th class="num">Kosten CHF</th><th class="num">Belastung / Gutschrift</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </details>
+      </div>
+      <p class="disclaimer">Simulation zu Lernzwecken. Kurse teils verzögert, Gebühren nach öffentlichem Swissquote-Tarif nachgebildet (unverbindlich, unter «Gebührentarif» anpassbar). Keine Anlageberatung.</p>
     </section>
 
     <!-- ============ SIGNALE ============ -->
@@ -332,6 +424,56 @@
     </form>
   </dialog>
 
+  <dialog id="dlgTerm">
+    <form method="dialog">
+      <h2 id="termTitle"></h2>
+      <p id="termText"></p>
+      <p class="muted small" id="termExample"></p>
+      <div class="dlg-actions"><button class="btn btn-primary" value="ok">Verstanden</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgLexikon" class="wide">
+    <form method="dialog">
+      <div class="card-head"><h2>📖 Börsen-Lexikon</h2><button class="btn" value="ok">Schliessen</button></div>
+      <input type="search" id="lexSearch" class="full" placeholder="Begriff suchen …">
+      <dl id="lexList" class="lexikon"></dl>
+    </form>
+  </dialog>
+
+  <dialog id="dlgTariff" class="wide">
+    <form method="dialog" id="formTariff">
+      <h2>⚙ Gebührentarif (Vorbild Swissquote)</h2>
+      <p class="muted small">Nachgebildet nach dem öffentlichen Swissquote-Tarif, ohne Gewähr. Tarife ändern sich, darum die aktuellen Werte auf swissquote.com prüfen und hier anpassen.</p>
+      <h3>Courtage je Auftrag (nach Auftragswert in CHF)</h3>
+      <table class="table compact" id="tblTiers"><thead><tr><th>Auftragswert bis CHF</th><th>Courtage CHF</th></tr></thead><tbody></tbody></table>
+      <div class="form-grid mt">
+        <label>Stempelabgabe CH-Titel (%) <input type="number" step="any" name="stampCH"></label>
+        <label>Stempelabgabe ausländische Titel (%) <input type="number" step="any" name="stampForeign"></label>
+        <label>Börsengebühr SIX (% vom Auftragswert) <input type="number" step="any" name="exchCH"></label>
+        <label>US-Gebühr beim Verkauf, SEC-Fee (%) <input type="number" step="any" name="secSell"></label>
+        <label>Währungswechsel-Aufschlag (%) <input type="number" step="any" name="fxPct"></label>
+        <label>Krypto-Gebühr (% vom Betrag) <input type="number" step="any" name="cryptoPct"></label>
+      </div>
+      <div class="dlg-actions">
+        <button class="btn" type="button" id="btnTariffDefault">Standard wiederherstellen</button>
+        <button class="btn" value="cancel" formnovalidate>Abbrechen</button>
+        <button class="btn btn-primary" value="ok">Speichern</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="tourBox" class="tour hidden" role="dialog" aria-live="polite">
+    <div class="tour-step muted small" id="tourStep"></div>
+    <h3 id="tourTitle"></h3>
+    <p id="tourText"></p>
+    <div class="dlg-actions">
+      <button class="btn" type="button" id="tourSkip">Überspringen</button>
+      <button class="btn" type="button" id="tourPrev">Zurück</button>
+      <button class="btn btn-primary" type="button" id="tourNext">Weiter</button>
+    </div>
+  </div>
+
   <div id="toasts" aria-live="polite"></div>
 
   <script src="js/store.js"></script>
@@ -339,5 +481,7 @@
   <script src="js/api.js"></script>
   <script src="js/chart.js"></script>
   <script src="js/app.js"></script>
+  <script src="js/sim-data.js"></script>
+  <script src="js/sim.js"></script>
 </body>
 </html>

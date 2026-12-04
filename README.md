@@ -8,12 +8,31 @@ Läuft ohne Installation und ohne Server. Alle Daten bleiben lokal im Browser (l
 
 | Modul | Funktion |
 |---|---|
+| **🎓 Übungsdepot** | Börse üben mit virtuellem Startkapital (Standard CHF 10'000), echten Kursen und echten Kosten. Schweizer und US-Aktien, ETFs, Krypto. Auftragsarten Market, Limit, Stop-Loss inkl. Börsenzeiten. Vor jedem Auftrag eine Kostenaufstellung mit Gewinnschwelle und Ampel «lohnt sich / lohnt sich kaum». Dazu Vergleich mit dem Schweizer Aktienmarkt, Kostenübersicht, Lexikon und geführte Einführung |
 | **Portfolio** | Käufe und Verkäufe erfassen, Bestand nach der Durchschnittskostenmethode (Gebühren im Einstand), Live-Kurse, Wert in Titel- und Basiswährung, unrealisierter und realisierter G/V, Tagesveränderung, Aufteilung nach Anlageklasse und Währung |
 | **Watchlist & Kursalarme** | Titel beobachten, Alarm bei Kurs ≤ Kauflimite oder ≥ Zielkurs (Hinweis in der App und Browser-Benachrichtigung) |
 | **Signale** | Technische Analyse auf Basis von etwa einem Jahr Tageskursen: SMA 50/200 (Golden/Death Cross), MACD, RSI 14, Bollinger-Bänder, Momentum. Daraus ein Gesamt-Score (Kaufsignal … Verkaufsignal), Volatilität und ein Stop-Vorschlag, dazu ein Chart |
 | **Positionsrechner** | Positionsgrösse nach Risiko pro Trade (1–2 %-Regel), Stop-Loss, Kursziel, Chance-Risiko-Verhältnis, Break-even inkl. Gebühren, Wechselkurs, Multiplikator für Optionen/Optionsscheine, Long/Short |
 | **Handelsjournal** | Trades mit Setup, Emotion und Begründung dokumentieren. Auswertung: Trefferquote, Profit-Faktor, Erwartungswert, R-Multiple |
 | **Daten** | Sicherung als JSON exportieren/importieren, Transaktionen und Journal als CSV (Excel) exportieren |
+
+## Übungsdepot: Gebühren und Kurse
+
+Die Kosten sind dem öffentlichen Swissquote-Tarif nachgebildet (unverbindlich). In der App lassen sie sich unter **⚙ Gebührentarif** anpassen:
+
+| Kostenart | Standardwert |
+|---|---|
+| Courtage (je Auftrag, nach Wert) | bis 500: CHF 3 · bis 1'000: 5 · bis 2'000: 10 · bis 10'000: 30 · bis 15'000: 55 · bis 25'000: 80 · bis 50'000: 135 · darüber: 190 |
+| Eidg. Stempelabgabe | 0.075 % CH-Titel, 0.15 % ausländische Titel (Krypto befreit) |
+| Währungswechsel CHF ↔ USD | 0.95 % pro Richtung |
+| US-Verkaufsgebühr (SEC) | 0.003 % |
+| Krypto | 1.0 % |
+
+Nicht berücksichtigt: Depotgebühren, Dividenden und Verrechnungssteuer, Feiertage, Geld-/Brief-Spread.
+
+**Schweizer Aktien:** Liefert der Twelve-Data-Plan keine SIX-Kurse, wird der Kurs über die US-Kotierung (z.B. NVS, UBS, NSRGY) in CHF umgerechnet und als «≈ Näherung» markiert. Die Umrechnungsverhältnisse (ADR-Ratio) stehen in `js/sim-data.js` und sollten bei Abweichungen geprüft werden.
+
+**Aufträge:** Limit-, Stop- und ausserbörsliche Market-Aufträge werden bei jeder Kursprüfung kontrolliert. Das geschieht nur, solange die App geöffnet ist.
 
 ## Kursquellen
 
@@ -43,6 +62,8 @@ js/api.js           Kurs- und Wechselkursabfragen mit Cache
 js/indicators.js    SMA, EMA, RSI, MACD, Bollinger, Volatilität, Signal-Score
 js/chart.js         Canvas-Charts ohne externe Bibliothek
 js/app.js           UI-Logik
+js/sim-data.js      Übungsdepot: Titelkatalog, Gebührentarif, Lexikon, Einführung
+js/sim.js           Übungsdepot: Aufträge, Kosten, Depot, Benchmark
 ```
 
 ## Hinweis

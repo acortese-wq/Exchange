@@ -238,7 +238,7 @@
   function setupAutoRefresh() {
     clearInterval(refreshTimer);
     const min = parseInt(S.settings.autoRefresh, 10);
-    if (min > 0) refreshTimer = setInterval(() => refreshAll(true), min * 60000);
+    if (min > 0) refreshTimer = setInterval(() => { refreshAll(true); if (window.Sim) Sim.refresh(); }, min * 60000);
   }
 
   /* ---------- Transaktionen ---------- */
@@ -691,7 +691,10 @@
   $('#btnAddTx').addEventListener('click', () => openTx());
   $('#btnAddWatch').addEventListener('click', () => openWatch());
   $('#btnAddTrade').addEventListener('click', () => openTrade());
-  $('#btnRefresh').addEventListener('click', () => refreshAll(true));
+  $('#btnRefresh').addEventListener('click', () => {
+    if (window.Sim && Sim.isActive()) Sim.refresh(); else refreshAll(true);
+  });
+  window.App = { analyze: item => { showTab('signale'); runAnalysis(item); }, showTab };
 
   initTabs();
   fillCcySelects();
