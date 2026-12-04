@@ -694,6 +694,11 @@
   $('#btnRefresh').addEventListener('click', () => {
     if (window.Sim && Sim.isActive()) Sim.refresh(); else refreshAll(true);
   });
+  window.addEventListener('td-wait', e => {
+    const el = $('#lastUpdate');
+    if (e.detail > 0) { if (!el.dataset.lbl) el.dataset.lbl = el.textContent; el.textContent = `⏳ Twelve-Data-Limit: weiter in ${e.detail} s`; }
+    else if (el.dataset.lbl) { el.textContent = el.dataset.lbl; delete el.dataset.lbl; }
+  });
   window.App = { analyze: item => { showTab('signale'); runAnalysis(item); }, showTab };
 
   initTabs();

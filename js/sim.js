@@ -276,7 +276,7 @@
       Store.save();
     } finally {
       busy = false;
-      btn.disabled = false; btn.textContent = '⟳ Kurse & Aufträge prüfen';
+      btn.disabled = false; btn.textContent = '⟳ Kurse & Aufträge prüfen'; delete btn.dataset.lbl;
       render();
     }
   }
@@ -871,19 +871,40 @@
     return row.qty * p.price * p.rate;
   }
 
-  async function runBack(form) {
+  async function runBack(form, preNote = '') {
     const days = +form.days.value, source = form.source.value, basis = form.basis.value;
     const out = $('#backOut');
     const btn = $('#btnBack');
     if (!fx) fx = await Api.getFx();
     let items = [], skipped = [];
+    let note = '';
     if (source === 'sim') {
-      if (!sim() || !positions().some(p => p.qty > 0)) { out.innerHTML = '<p class="warn">Dein Übungsdepot enthält noch keine Titel. Kaufe zuerst etwas oder wähle «Titel in meinem Portfolio».</p>'; return; }
-      items = positions().filter(p => p.qty > 0).map(p => ({ inst: INSTR[p.id], qty: p.qty, cost: p.cost }));
+      const held = sim() ? positions().filter(p => p.qty > 0) : [];
+      const pending = sim() ? openOrders().filter(o => o.side === 'buy' && !held.some(p => p.id === o.inst)) : [];
+      items = held.map(p => ({ inst: INSTR[p.id], qty: p.qty, cost: p.cost }));
+      for (const o of pending) {
+        const pr = o.limit || priceOf(o.inst);
+        const c = pr ? costs(INSTR[o.inst], 'buy', o.qty, pr) : null;
+        if (!items.some(i => i.inst.id === o.inst)) items.push({ inst: INSTR[o.inst], qty: o.qty, cost: c ? c.cash : 0 });
+      }
+      if (pending.length) note = `Offene Kaufaufträge mitgerechnet: ${pending.map(o => INSTR[o.inst].name).join(', ')} (noch nicht ausgeführt, z.B. weil die Börse geschlossen war).`;
+      if (!items.length) {
+        if (Store.computePositions(S.transactions).some(p => p.qty > 0)) {
+          form.source.value = 'portfolio';
+          note = 'Dein Übungsdepot ist leer, darum wurden die Titel aus deinem Portfolio verwendet.';
+          return runBack(form, note);
+        }
+        out.innerHTML = '<p class="warn">Weder im Übungsdepot noch im Portfolio sind Titel eingetragen. Kaufe im Übungsdepot zuerst einen Titel (z.B. Nvidia unter «USA») oder erfasse ihn im Tab «Portfolio».</p>';
+        return;
+      }
     } else {
       const ps = Store.computePositions(S.transactions).filter(p => p.qty > 0);
       skipped = ps.filter(p => p.assetClass === 'derivative').map(p => [p.symbol, 'Derivate haben keine Kurshistorie']);
       items = ps.filter(p => p.assetClass !== 'derivative').map(p => ({ inst: instFromPortfolio(p), qty: p.qty, cost: p.cost * (chfPer(p.currency) ?? 1) }));
+      if (!items.length && !skipped.length && sim() && (positions().some(p => p.qty > 0) || openOrders().some(o => o.side === 'buy'))) {
+        form.source.value = 'sim';
+        return runBack(form, 'Dein Portfolio ist leer, darum wurden die Titel aus deinem Übungsdepot verwendet.');
+      }
       if (!items.length) { out.innerHTML = '<p class="warn">In deinem Portfolio sind keine Titel eingetragen (Tab «Portfolio»).</p>'; return; }
     }
 
@@ -919,7 +940,7 @@
         if (b.pts.length) bench = b.pts.map(p => ({ d: p.d, v: p.price * p.rate }));
       } catch { /* ohne Vergleich */ }
       if (!rows.length) {
-        out.innerHTML = `<p class="warn">Für keinen Titel waren historische Kurse verfügbar.</p>${skippedHtml(skipped)}`;
+        out.innerHTML = `<p class="warn">Für keinen Titel waren historische Kurse verfügbar.</p>${skippedHtml(skipped)}${S.settings.twelveKey ? '' : '<p class="muted">Hinweis: Für Aktien und ETFs ist ein Twelve-Data-API-Key nötig (Einstellungen &amp; Daten).</p>'}`;
         return;
       }
       const dates = [...new Set(rows.flatMap(r => r.pts.map(p => p.d)))].sort();
@@ -928,15 +949,15 @@
       const benchVals = bench ? dates.map(d => { let v = bench[0].v; for (const x of bench) { if (x.d <= d) v = x.v; else break; } return invested * v / bench[0].v; }) : null;
       let peak = -Infinity, maxDD = 0, ddDate = null;
       values.forEach((v, i) => { peak = Math.max(peak, v); const dd = v / peak - 1; if (dd < maxDD) { maxDD = dd; ddDate = dates[i]; } });
-      backResult = { days, source, basis, start, rows, skipped, dates, values, benchVals, bench, invested, maxDD, ddDate };
+      backResult = { note: [preNote, note].filter(Boolean).join(' '), days, source, basis, start, rows, skipped, dates, values, benchVals, bench, invested, maxDD, ddDate };
       renderBack();
     } finally {
-      btn.disabled = false; btn.textContent = 'Zeitreise berechnen';
+      btn.disabled = false; btn.textContent = 'Zeitreise berechnen'; delete btn.dataset.lbl;
     }
   }
 
   function skippedHtml(sk) {
-    return sk.length ? `<p class="muted small">Nicht berücksichtigt: ${sk.map(([n, w]) => `${esc(n)} (${esc(w)})`).join(' · ')}</p>` : '';
+    return sk.length ? `<p class="notice">⚠ Nicht berücksichtigt: ${sk.map(([n, w]) => `<b>${esc(n)}</b> (${esc(w)})`).join(' · ')}</p>` : '';
   }
 
   function renderBack() {
@@ -957,7 +978,7 @@
       ? `Damit warst du <b>besser als der Schweizer Aktienmarkt</b> (${pct(benchPct)} im gleichen Zeitraum, ohne Gebühren).`
       : `Der Schweizer Aktienmarkt hätte im gleichen Zeitraum ${pct(benchPct)} gebracht (ohne Gebühren). Ein einfacher Index-ETF wäre also besser gewesen.`;
 
-    $('#backOut').innerHTML = `
+    $('#backOut').innerHTML = `${r.note ? `<p class="notice">ℹ ${esc(r.note)}</p>` : ''}
       <div class="back-verdict ${gain >= 0 ? 'up' : 'down'}">
         <b>${gain >= 0 ? '📈' : '📉'} Hättest du am ${fmtD(firstBuy)} gekauft, hättest du heute nach allen Kosten ${gain >= 0 ? 'einen Gewinn' : 'einen Verlust'} von ${sChf(gain)} (${pct(gainPct)}).</b>
         <p>${compare}</p>
@@ -1052,10 +1073,20 @@
   }
 
   $('#formBack').addEventListener('submit', e => { e.preventDefault(); runBack(e.target); });
+  /* Countdown anzeigen, wenn auf das Twelve-Data-Limit gewartet wird */
+  let backLabel = '';
+  window.addEventListener('td-wait', e => {
+    const b = $('#btnBack'), r = $('#btnSimRefresh');
+    for (const btn of [b, r]) {
+      if (!btn.disabled) continue;
+      if (e.detail > 0) { if (!btn.dataset.lbl) btn.dataset.lbl = btn.textContent; btn.textContent = `⏳ Abfragelimit (8/Min.): weiter in ${e.detail} s …`; }
+      else if (btn.dataset.lbl) { btn.textContent = btn.dataset.lbl; delete btn.dataset.lbl; }
+    }
+  });
   $('#simBack').addEventListener('toggle', () => {
     if (!$('#simBack').open) return;
     const f = $('#formBack');
-    const hasSim = sim() && positions().some(p => p.qty > 0);
+    const hasSim = sim() && (positions().some(p => p.qty > 0) || openOrders().some(o => o.side === 'buy'));
     if (!backResult) f.source.value = hasSim ? 'sim' : 'portfolio';
     drawBack();
   });

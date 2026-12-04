@@ -69,6 +69,39 @@
     return r;
   }
 
+  /*
+   * Drosselung Twelve Data: Gratis-Plan erlaubt 8 Abfragen pro Minute.
+   * Statt Fehler zu liefern, wird gewartet (Ereignis «td-wait» mit Restsekunden für die Anzeige).
+   */
+  const TD_LIMIT = 8, TD_WINDOW = 61000;
+  const tdLog = [];
+  async function tdWait() {
+    for (;;) {
+      const now = Date.now();
+      while (tdLog.length && now - tdLog[0] > TD_WINDOW) tdLog.shift();
+      if (tdLog.length < TD_LIMIT) { tdLog.push(now); window.dispatchEvent(new CustomEvent('td-wait', { detail: 0 })); return; }
+      const ms = TD_WINDOW - (now - tdLog[0]) + 300;
+      window.dispatchEvent(new CustomEvent('td-wait', { detail: Math.ceil(ms / 1000) }));
+      await new Promise(r => setTimeout(r, Math.min(ms, 1000)));
+    }
+  }
+  async function tdGet(path) {
+    for (let attempt = 0; ; attempt++) {
+      await tdWait();
+      try {
+        return tdCheck(await getJSON(`https://api.twelvedata.com/${path}`));
+      } catch (e) {
+        // Limit trotzdem erreicht (z.B. andere Geräte/Tabs mit demselben Key): Minute voll markieren, einmal neu versuchen
+        if (attempt < 2 && /Abfragelimit/.test(e.message)) {
+          tdLog.length = 0;
+          for (let i = 0; i < TD_LIMIT; i++) tdLog.push(Date.now());
+          continue;
+        }
+        throw e;
+      }
+    }
+  }
+
   const qKey = item => Store.posKey(item);
 
   /**
@@ -93,7 +126,7 @@
         if (!r[id] || r[id][vs] == null) throw new Error(`Kein Kurs in ${item.currency}`);
         q = { price: r[id][vs], changePct: r[id][`${vs}_24h_change`] ?? null, currency: item.currency };
       } else {
-        const r = tdCheck(await getJSON(`https://api.twelvedata.com/quote?${tdParams(item)}`));
+        const r = await tdGet(`quote?${tdParams(item)}`);
         const close = parseFloat(r.close);
         if (!isFinite(close)) throw new Error('Kein Kurs erhalten');
         if (r.currency && r.currency.toUpperCase() !== item.currency && !(r.currency === 'GBp' && item.currency === 'GBP')) {
@@ -126,7 +159,7 @@
       for (const [ts, v] of r.prices || []) byDay.set(new Date(ts).toISOString().slice(0, 10), v);
       pts = [...byDay.entries()];
     } else {
-      const r = tdCheck(await getJSON(`https://api.twelvedata.com/time_series?${tdParams(item)}&interval=1day&outputsize=320`));
+      const r = await tdGet(`time_series?${tdParams(item)}&interval=1day&outputsize=320`);
       pts = (r.values || []).map(v => [String(v.datetime).slice(0, 10), parseFloat(v.close)]).reverse();
     }
     pts = pts.filter(([, v]) => isFinite(v) && v > 0).sort((a, b) => a[0].localeCompare(b[0]));
