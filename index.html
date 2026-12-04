@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="de-CH">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EXChange – Börsenhandel-Assistent</title>
+  <meta name="description" content="EXChange: Portfolio-Tracker, Kauf-/Verkaufsignale, Positionsrechner und Handelsjournal für Aktien, ETFs, Krypto und Derivate.">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">EX<b>Change</b></span>
+      <span class="tagline">Börsenhandel-Assistent</span>
+    </div>
+    <div class="topbar-actions">
+      <span id="lastUpdate" class="muted small">Noch nicht aktualisiert</span>
+      <button id="btnRefresh" class="btn btn-primary" type="button">⟳ Kurse aktualisieren</button>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="portfolio" role="tab">Portfolio</button>
+    <button class="tab" data-tab="signale" role="tab">Signale</button>
+    <button class="tab" data-tab="rechner" role="tab">Positionsrechner</button>
+    <button class="tab" data-tab="journal" role="tab">Handelsjournal</button>
+    <button class="tab" data-tab="daten" role="tab">Einstellungen &amp; Daten</button>
+  </nav>
+
+  <main>
+    <!-- ============ PORTFOLIO ============ -->
+    <section id="tab-portfolio" class="panel active">
+      <div id="apiHint" class="notice hidden"></div>
+
+      <div class="kpis">
+        <div class="kpi"><span class="kpi-label">Gesamtwert</span><span class="kpi-value" id="kpiValue">–</span></div>
+        <div class="kpi"><span class="kpi-label">Investiert (Einstand)</span><span class="kpi-value" id="kpiCost">–</span></div>
+        <div class="kpi"><span class="kpi-label">Unrealisiert G/V</span><span class="kpi-value" id="kpiUnreal">–</span></div>
+        <div class="kpi"><span class="kpi-label">Realisiert G/V</span><span class="kpi-value" id="kpiReal">–</span></div>
+        <div class="kpi"><span class="kpi-label">Heute</span><span class="kpi-value" id="kpiDay">–</span></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Positionen</h2>
+          <button class="btn btn-primary" type="button" id="btnAddTx">+ Kauf / Verkauf erfassen</button>
+        </div>
+        <div class="table-wrap">
+          <table class="table" id="tblPositions">
+            <thead>
+              <tr>
+                <th>Titel</th><th>Klasse</th><th class="num">Menge</th><th class="num">Ø Einstand</th>
+                <th class="num">Kurs</th><th class="num">Tag</th><th class="num">Wert</th>
+                <th class="num">Wert <span class="baseCcy">CHF</span></th><th class="num">G/V</th><th class="num">G/V %</th><th></th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p class="empty hidden" id="emptyPositions">Noch keine Positionen. Erfasse deinen ersten Kauf mit «+ Kauf / Verkauf erfassen».</p>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h2>Aufteilung nach Anlageklasse</h2>
+          <div id="allocClass" class="bars"></div>
+          <h3 class="mt">Aufteilung nach Währung</h3>
+          <div id="allocCcy" class="bars"></div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2>Watchlist &amp; Kursalarme</h2>
+            <button class="btn" type="button" id="btnAddWatch">+ Titel beobachten</button>
+          </div>
+          <div class="table-wrap">
+            <table class="table" id="tblWatch">
+              <thead><tr><th>Titel</th><th class="num">Kurs</th><th class="num">Tag</th><th class="num">Alarm ≤</th><th class="num">Alarm ≥</th><th></th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <p class="empty hidden" id="emptyWatch">Keine beobachteten Titel.</p>
+        </div>
+      </div>
+
+      <details class="card">
+        <summary><h2 class="inline">Transaktionen</h2> <span class="muted small" id="txCount"></span></summary>
+        <div class="table-wrap">
+          <table class="table" id="tblTx">
+            <thead><tr><th>Datum</th><th>Typ</th><th>Titel</th><th class="num">Menge</th><th class="num">Kurs</th><th class="num">Gebühren</th><th class="num">Total</th><th>Notiz</th><th></th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </details>
+    </section>
+
+    <!-- ============ SIGNALE ============ -->
+    <section id="tab-signale" class="panel">
+      <div class="card">
+        <h2>Technische Analyse &amp; Kauf-/Verkaufsignale</h2>
+        <form id="formSignal" class="form-row">
+          <label>Aus Portfolio / Watchlist
+            <select id="sigPick"><option value="">– manuell eingeben –</option></select>
+          </label>
+          <label>Klasse
+            <select id="sigClass" name="assetClass">
+              <option value="stock">Aktie</option><option value="etf">ETF / Fonds</option><option value="crypto">Krypto</option>
+            </select>
+          </label>
+          <label>Symbol <input id="sigSymbol" required placeholder="z.B. AAPL, NESN, BTC"></label>
+          <label>Börse <input id="sigExchange" placeholder="optional, z.B. SIX"></label>
+          <label>Währung
+            <select id="sigCcy"></select>
+          </label>
+          <button class="btn btn-primary" type="submit">Analysieren</button>
+        </form>
+      </div>
+
+      <div id="sigResult" class="hidden">
+        <div class="grid-2">
+          <div class="card verdict" id="sigVerdict"></div>
+          <div class="card">
+            <h3>Kennzahlen</h3>
+            <table class="table compact" id="sigStats"><tbody></tbody></table>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h3>Kursverlauf (1 Jahr) mit SMA 50/200 und Bollinger-Bändern</h3>
+            <div class="legend">
+              <span><i style="background:var(--c-price)"></i>Kurs</span>
+              <span><i style="background:var(--c-sma50)"></i>SMA 50</span>
+              <span><i style="background:var(--c-sma200)"></i>SMA 200</span>
+              <span><i class="band"></i>Bollinger 20/2</span>
+            </div>
+          </div>
+          <canvas id="chartPrice" height="320"></canvas>
+          <h3 class="mt">RSI (14)</h3>
+          <canvas id="chartRsi" height="120"></canvas>
+        </div>
+        <div class="card">
+          <h3>Einzelne Indikatoren</h3>
+          <table class="table" id="sigIndicators">
+            <thead><tr><th>Indikator</th><th>Wert</th><th>Signal</th><th>Bedeutung</th></tr></thead>
+            <tbody></tbody>
+          </table>
+          <button class="btn mt" type="button" id="btnSigToCalc">→ In Positionsrechner übernehmen</button>
+        </div>
+      </div>
+      <p class="disclaimer">Die Signale beruhen ausschliesslich auf historischen Kursen und sind keine Anlageberatung. Technische Indikatoren liefern Wahrscheinlichkeiten, keine Gewissheiten.</p>
+    </section>
+
+    <!-- ============ POSITIONSRECHNER ============ -->
+    <section id="tab-rechner" class="panel">
+      <div class="grid-2">
+        <div class="card">
+          <h2>Positionsrechner</h2>
+          <form id="formCalc" class="form-grid">
+            <label>Kontogrösse (<span class="baseCcy">CHF</span>) <input type="number" step="any" name="account" value="10000"></label>
+            <label>Risiko pro Trade (%) <input type="number" step="any" name="riskPct" value="1"></label>
+            <label>Richtung
+              <select name="direction"><option value="long">Long (Kauf)</option><option value="short">Short (Leerverkauf)</option></select>
+            </label>
+            <label>Währung des Titels <select name="ccy" id="calcCcy"></select></label>
+            <label>Wechselkurs (1 Einheit = x <span class="baseCcy">CHF</span>) <input type="number" step="any" name="fx" value="1"></label>
+            <label>Einstiegskurs <input type="number" step="any" name="entry" placeholder="z.B. 100"></label>
+            <label>Stop-Loss <input type="number" step="any" name="stop" placeholder="z.B. 92"></label>
+            <label>Kursziel <input type="number" step="any" name="target" placeholder="z.B. 120"></label>
+            <label>Gebühren je Order (<span class="baseCcy">CHF</span>) <input type="number" step="any" name="fees" value="9"></label>
+            <label>Kontraktgrösse / Multiplikator <input type="number" step="any" name="mult" value="1" title="Aktien/ETF/Krypto: 1, Optionen meist 100, Optionsscheine: 1 / Bezugsverhältnis"></label>
+            <label>Max. Positionsanteil am Konto (%) <input type="number" step="any" name="maxPct" value="20"></label>
+            <label class="check"><input type="checkbox" name="fraction"> Bruchteile erlaubt (Krypto)</label>
+          </form>
+        </div>
+        <div class="card">
+          <h2>Ergebnis</h2>
+          <div id="calcOut" class="calc-out"><p class="muted">Gib Einstiegskurs und Stop-Loss ein.</p></div>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Faustregeln</h3>
+        <ul class="tips">
+          <li><b>1–2 %-Regel:</b> Pro Trade nie mehr als 1–2 % des Kontos riskieren. Dann übersteht man auch eine Serie von Verlusten.</li>
+          <li><b>Chance-Risiko-Verhältnis (CRV):</b> Mindestens 2:1 anstreben. Bei einem CRV von 2 reicht schon eine Trefferquote von 34 %, um die Gewinnschwelle zu erreichen.</li>
+          <li><b>Stop zuerst:</b> Den Stop-Loss technisch begründet setzen (unter Unterstützung, Vielfaches der Volatilität). Erst danach die Positionsgrösse ableiten.</li>
+          <li><b>Derivate:</b> Bei Hebelprodukten zählt das Risiko bis zum Stop, nicht der eingesetzte Betrag. Multiplikator bzw. Bezugsverhältnis korrekt erfassen.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- ============ JOURNAL ============ -->
+    <section id="tab-journal" class="panel">
+      <div class="kpis" id="jKpis"></div>
+      <div class="card">
+        <div class="card-head">
+          <h2>Handelsjournal</h2>
+          <button class="btn btn-primary" type="button" id="btnAddTrade">+ Trade erfassen</button>
+        </div>
+        <div class="table-wrap">
+          <table class="table" id="tblJournal">
+            <thead><tr><th>Datum</th><th>Titel</th><th>Richtung</th><th class="num">Einstieg</th><th class="num">Ausstieg</th><th class="num">Menge</th><th class="num">G/V</th><th class="num">R</th><th>Setup / Begründung</th><th></th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p class="empty hidden" id="emptyJournal">Noch keine Trades im Journal.</p>
+      </div>
+    </section>
+
+    <!-- ============ DATEN ============ -->
+    <section id="tab-daten" class="panel">
+      <div class="grid-2">
+        <div class="card">
+          <h2>Einstellungen</h2>
+          <form id="formSettings" class="form-grid one">
+            <label>Basiswährung für Gesamtübersicht
+              <select name="baseCcy"><option>CHF</option><option>EUR</option><option>USD</option></select>
+            </label>
+            <label>Twelve Data API-Key (Aktien &amp; ETFs)
+              <input name="twelveKey" type="password" autocomplete="off" placeholder="kostenlos auf twelvedata.com">
+            </label>
+            <p class="muted small">Krypto-Kurse (CoinGecko) und Wechselkurse (EZB via Frankfurter) funktionieren ohne Key. Für Aktien und ETFs ist ein kostenloser Key von <a href="https://twelvedata.com/pricing" target="_blank" rel="noopener">twelvedata.com</a> nötig (800 Abfragen/Tag, 8 pro Minute). Der Key bleibt nur in diesem Browser gespeichert.</p>
+            <label>Automatische Aktualisierung
+              <select name="autoRefresh"><option value="0">aus</option><option value="5">alle 5 Min.</option><option value="15">alle 15 Min.</option><option value="60">stündlich</option></select>
+            </label>
+            <fieldset>
+              <legend>Manuelle Wechselkurse (Rückfall, falls Abruf scheitert)</legend>
+              <div id="fxManual" class="form-grid"></div>
+            </fieldset>
+            <button class="btn btn-primary" type="submit">Speichern</button>
+          </form>
+        </div>
+        <div class="card">
+          <h2>Daten</h2>
+          <p class="muted">Alle Daten werden nur lokal in diesem Browser gespeichert (localStorage). Lege regelmässig eine Sicherung an.</p>
+          <div class="btn-col">
+            <button class="btn" type="button" id="btnExportJson">⤓ Sicherung exportieren (JSON)</button>
+            <label class="btn file-btn">⤒ Sicherung importieren (JSON)<input type="file" id="fileImport" accept=".json,application/json" hidden></label>
+            <button class="btn" type="button" id="btnExportCsv">⤓ Transaktionen als CSV (Excel)</button>
+            <button class="btn" type="button" id="btnExportJournalCsv">⤓ Journal als CSV (Excel)</button>
+            <button class="btn btn-danger" type="button" id="btnReset">Alle Daten löschen</button>
+          </div>
+          <h3 class="mt">Aktuelle Wechselkurse</h3>
+          <table class="table compact" id="tblFx"><tbody></tbody></table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p>EXChange · Daten nur lokal im Browser · Kurse: Twelve Data, CoinGecko, EZB/Frankfurter (teils verzögert) · Keine Anlageberatung</p>
+  </footer>
+
+  <!-- ============ DIALOGE ============ -->
+  <dialog id="dlgTx">
+    <form method="dialog" id="formTx" class="form-grid">
+      <h2 class="span-2">Transaktion erfassen</h2>
+      <label>Typ <select name="type"><option value="buy">Kauf</option><option value="sell">Verkauf</option></select></label>
+      <label>Datum <input type="date" name="date" required></label>
+      <label>Anlageklasse
+        <select name="assetClass"><option value="stock">Aktie</option><option value="etf">ETF / Fonds</option><option value="crypto">Krypto</option><option value="derivative">Derivat</option></select>
+      </label>
+      <label>Symbol <input name="symbol" required placeholder="AAPL, NESN, BTC …"></label>
+      <label>Name <input name="name" placeholder="optional, z.B. Nestlé"></label>
+      <label>Börse <input name="exchange" placeholder="optional, z.B. SIX, XETR"></label>
+      <label>Währung <select name="currency" class="ccySelect"></select></label>
+      <label>Menge <input type="number" step="any" min="0" name="qty" required></label>
+      <label>Kurs je Einheit <input type="number" step="any" min="0" name="price" required></label>
+      <label>Gebühren / Courtage / Stempel <input type="number" step="any" min="0" name="fees" value="0"></label>
+      <label class="span-2">Notiz <input name="note" placeholder="optional"></label>
+      <p class="span-2 form-error" id="txError"></p>
+      <div class="span-2 dlg-actions">
+        <button class="btn" value="cancel" formnovalidate>Abbrechen</button>
+        <button class="btn btn-primary" value="ok">Speichern</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgWatch">
+    <form method="dialog" id="formWatch" class="form-grid">
+      <h2 class="span-2">Titel beobachten</h2>
+      <label>Anlageklasse
+        <select name="assetClass"><option value="stock">Aktie</option><option value="etf">ETF / Fonds</option><option value="crypto">Krypto</option><option value="derivative">Derivat</option></select>
+      </label>
+      <label>Symbol <input name="symbol" required></label>
+      <label>Börse <input name="exchange" placeholder="optional"></label>
+      <label>Währung <select name="currency" class="ccySelect"></select></label>
+      <label>Alarm wenn Kurs ≤ <input type="number" step="any" name="alertBelow" placeholder="z.B. Kauflimite"></label>
+      <label>Alarm wenn Kurs ≥ <input type="number" step="any" name="alertAbove" placeholder="z.B. Verkaufsziel"></label>
+      <div class="span-2 dlg-actions">
+        <button class="btn" value="cancel" formnovalidate>Abbrechen</button>
+        <button class="btn btn-primary" value="ok">Speichern</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgPrice">
+    <form method="dialog" id="formPrice" class="form-grid one">
+      <h2>Kurs manuell setzen</h2>
+      <p class="muted small" id="priceFor"></p>
+      <label>Aktueller Kurs <input type="number" step="any" min="0" name="price" required></label>
+      <p class="muted small">Wird verwendet, wenn kein Live-Kurs verfügbar ist (z.B. Derivate, nicht abgedeckte Börsen).</p>
+      <div class="dlg-actions">
+        <button class="btn" value="cancel" formnovalidate>Abbrechen</button>
+        <button class="btn btn-primary" value="ok">Speichern</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgTrade">
+    <form method="dialog" id="formTrade" class="form-grid">
+      <h2 class="span-2">Trade im Journal erfassen</h2>
+      <label>Datum Einstieg <input type="date" name="date" required></label>
+      <label>Datum Ausstieg <input type="date" name="exitDate"></label>
+      <label>Symbol <input name="symbol" required></label>
+      <label>Richtung <select name="direction"><option value="long">Long</option><option value="short">Short</option></select></label>
+      <label>Währung <select name="currency" class="ccySelect"></select></label>
+      <label>Menge <input type="number" step="any" min="0" name="qty" required></label>
+      <label>Einstiegskurs <input type="number" step="any" name="entry" required></label>
+      <label>Ausstiegskurs <input type="number" step="any" name="exit" placeholder="leer = offen"></label>
+      <label>Initialer Stop-Loss <input type="number" step="any" name="stop"></label>
+      <label>Gebühren total <input type="number" step="any" name="fees" value="0"></label>
+      <label>Setup <select name="setup">
+        <option>Trendfolge</option><option>Ausbruch</option><option>Rücksetzer / Pullback</option><option>Umkehr</option><option>Fundamental / News</option><option>Langfrist-Investment</option><option>Sonstiges</option>
+      </select></label>
+      <label>Emotion beim Einstieg <select name="emotion">
+        <option>ruhig / nach Plan</option><option>unsicher</option><option>FOMO</option><option>Revanche</option><option>gierig</option>
+      </select></label>
+      <label class="span-2">Begründung / Lessons learned <textarea name="reason" rows="3"></textarea></label>
+      <div class="span-2 dlg-actions">
+        <button class="btn" value="cancel" formnovalidate>Abbrechen</button>
+        <button class="btn btn-primary" value="ok">Speichern</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toasts" aria-live="polite"></div>
+
+  <script src="js/store.js"></script>
+  <script src="js/indicators.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/chart.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

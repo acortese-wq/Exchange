@@ -1,0 +1,53 @@
+# EXChange – Börsenhandel-Assistent
+
+Browserbasierte App, die beim **Kauf und Verkauf** an der Börse unterstützt: für Aktien (CH/EU/US), ETFs und Fonds, Krypto und Derivate. Sie verarbeitet mehrere Währungen pro Titel und rechnet die Gesamtübersicht in eine Basiswährung (Standard: CHF) um.
+
+Läuft ohne Installation und ohne Server. Alle Daten bleiben lokal im Browser (localStorage).
+
+## Module
+
+| Modul | Funktion |
+|---|---|
+| **Portfolio** | Käufe und Verkäufe erfassen, Bestand nach der Durchschnittskostenmethode (Gebühren im Einstand), Live-Kurse, Wert in Titel- und Basiswährung, unrealisierter und realisierter G/V, Tagesveränderung, Aufteilung nach Anlageklasse und Währung |
+| **Watchlist & Kursalarme** | Titel beobachten, Alarm bei Kurs ≤ Kauflimite oder ≥ Zielkurs (Hinweis in der App und Browser-Benachrichtigung) |
+| **Signale** | Technische Analyse auf Basis von etwa einem Jahr Tageskursen: SMA 50/200 (Golden/Death Cross), MACD, RSI 14, Bollinger-Bänder, Momentum. Daraus ein Gesamt-Score (Kaufsignal … Verkaufsignal), Volatilität und ein Stop-Vorschlag, dazu ein Chart |
+| **Positionsrechner** | Positionsgrösse nach Risiko pro Trade (1–2 %-Regel), Stop-Loss, Kursziel, Chance-Risiko-Verhältnis, Break-even inkl. Gebühren, Wechselkurs, Multiplikator für Optionen/Optionsscheine, Long/Short |
+| **Handelsjournal** | Trades mit Setup, Emotion und Begründung dokumentieren. Auswertung: Trefferquote, Profit-Faktor, Erwartungswert, R-Multiple |
+| **Daten** | Sicherung als JSON exportieren/importieren, Transaktionen und Journal als CSV (Excel) exportieren |
+
+## Kursquellen
+
+| Daten | Quelle | Key |
+|---|---|---|
+| Aktien, ETFs | [Twelve Data](https://twelvedata.com) | kostenloser API-Key (800 Abfragen/Tag, 8/Min.) |
+| Krypto | [CoinGecko](https://www.coingecko.com) | nicht nötig |
+| Wechselkurse | EZB über [Frankfurter](https://www.frankfurter.app) | nicht nötig |
+| Derivate | manuelle Eingabe | – |
+
+Den API-Key unter **Einstellungen & Daten** hinterlegen. Liefert eine Quelle keinen Kurs (z.B. weil eine Börse im Gratis-Plan fehlt), kann der Kurs über ✎ manuell gesetzt werden.
+
+**Symbolbeispiele:** `AAPL` (USD), `NESN` + Börse `SIX` (CHF), `SAP` + Börse `XETR` (EUR), `BTC` / `ETH` (Krypto, in beliebiger Währung).
+
+## Nutzung
+
+- Lokal: `index.html` im Browser öffnen
+- Online: GitHub Pages. Der Workflow `.github/workflows/deploy.yml` veröffentlicht bei jedem Push auf `main`. Dafür muss im Repo unter *Settings → Pages → Source* «GitHub Actions» gewählt sein.
+
+## Aufbau
+
+```
+index.html          Oberfläche (Tabs, Dialoge)
+css/styles.css      Dark-Trading-Design
+js/store.js         Datenhaltung, Bestandsberechnung
+js/api.js           Kurs- und Wechselkursabfragen mit Cache
+js/indicators.js    SMA, EMA, RSI, MACD, Bollinger, Volatilität, Signal-Score
+js/chart.js         Canvas-Charts ohne externe Bibliothek
+js/app.js           UI-Logik
+```
+
+## Hinweis
+
+EXChange ist ein persönliches Hilfsmittel und **keine Anlageberatung**. Technische Signale beruhen auf vergangenen Kursen und garantieren keine künftige Entwicklung. Kurse können verzögert sein.
+
+---
+Urheber: Alessandro Cortese
