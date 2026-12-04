@@ -110,6 +110,24 @@
         </form>
       </div>
 
+
+      <details class="card" id="simBack">
+        <summary><h2 class="inline">⏪ Zeitreise: Was wäre, wenn ich vor 90 Tagen gekauft hätte?</h2></summary>
+        <p class="muted">Die App kauft deine eingetragenen Titel rückwirkend zum damaligen Schlusskurs und Wechselkurs, inkl. aller Gebühren, und zeigt dir Tag für Tag, wie sich dein Geld entwickelt hätte.</p>
+        <form id="formBack" class="form-row">
+          <label>Welche Titel?
+            <select name="source"><option value="sim">Titel in meinem Übungsdepot</option><option value="portfolio">Titel in meinem Portfolio</option></select>
+          </label>
+          <label>Gekauft vor
+            <select name="days"><option value="30">30 Tagen</option><option value="90" selected>90 Tagen</option><option value="180">180 Tagen</option><option value="365">1 Jahr</option></select>
+          </label>
+          <label>Menge
+            <select name="basis"><option value="qty">gleiche Stückzahl wie heute</option><option value="amount">gleicher Betrag (CHF) wie heute investiert</option></select>
+          </label>
+          <button class="btn btn-primary" type="submit" id="btnBack">Zeitreise berechnen</button>
+        </form>
+        <div id="backOut" class="mt"></div>
+      </details>
       <div id="simMain" class="hidden">
         <div id="simHint" class="notice hidden"></div>
         <div class="sim-toolbar">

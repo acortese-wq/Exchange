@@ -113,24 +113,53 @@
     }
   }
 
-  /** Tagesschlusskurse (älteste zuerst), ca. 1 Jahr */
-  async function getHistory(item) {
+  /** Tageskurse mit Datum (älteste zuerst), ca. 1 Jahr: { dates:['YYYY-MM-DD'], closes:[…] } */
+  async function getSeries(item) {
     const k = qKey(item);
     const c = cache.hist[k];
-    if (c && Date.now() - c.ts < HIST_TTL) return c.closes;
-    let closes;
+    if (c && c.dates && Date.now() - c.ts < HIST_TTL) return { dates: c.dates, closes: c.closes };
+    let pts;
     if (item.assetClass === 'crypto') {
       const id = await coinId(item.symbol);
       const r = await getJSON(`https://api.coingecko.com/api/v3/coins/${id}/market_chart?vs_currency=${item.currency.toLowerCase()}&days=365&interval=daily`);
-      closes = (r.prices || []).map(p => p[1]);
+      const byDay = new Map();
+      for (const [ts, v] of r.prices || []) byDay.set(new Date(ts).toISOString().slice(0, 10), v);
+      pts = [...byDay.entries()];
     } else {
       const r = tdCheck(await getJSON(`https://api.twelvedata.com/time_series?${tdParams(item)}&interval=1day&outputsize=320`));
-      closes = (r.values || []).map(v => parseFloat(v.close)).reverse();
+      pts = (r.values || []).map(v => [String(v.datetime).slice(0, 10), parseFloat(v.close)]).reverse();
     }
-    closes = closes.filter(v => isFinite(v) && v > 0);
-    if (closes.length < 30) throw new Error('Zu wenig Kursdaten für eine Analyse');
-    cache.hist[k] = { ts: Date.now(), closes }; persist();
-    return closes;
+    pts = pts.filter(([, v]) => isFinite(v) && v > 0).sort((a, b) => a[0].localeCompare(b[0]));
+    if (pts.length < 30) throw new Error('Zu wenig Kursdaten');
+    const out = { dates: pts.map(p => p[0]), closes: pts.map(p => p[1]) };
+    cache.hist[k] = { ts: Date.now(), ...out }; persist();
+    return out;
+  }
+
+  /** Tagesschlusskurse (älteste zuerst) – für die technische Analyse */
+  async function getHistory(item) { return (await getSeries(item)).closes; }
+
+  /** Historische Wechselkurse: [[Datum, CHF je 1 Einheit ccy]] ab `start` (EZB, nur Werktage) */
+  async function getFxSeries(ccy, start) {
+    if (ccy === 'CHF') return [[start, 1]];
+    const k = `${ccy}|${start}`;
+    cache.fxSeries ||= {};
+    const c = cache.fxSeries[k];
+    if (c && Date.now() - c.ts < FX_TTL) return c.pts;
+    const urls = [
+      `https://api.frankfurter.app/${start}..?from=${ccy}&to=CHF`,
+      `https://api.frankfurter.dev/v1/${start}..?base=${ccy}&symbols=CHF`
+    ];
+    for (const u of urls) {
+      try {
+        const r = await getJSON(u);
+        if (r && r.rates) {
+          const pts = Object.entries(r.rates).map(([d, v]) => [d, v.CHF]).filter(p => p[1] > 0).sort((a, b) => a[0].localeCompare(b[0]));
+          if (pts.length) { cache.fxSeries[k] = { ts: Date.now(), pts }; persist(); return pts; }
+        }
+      } catch { /* nächste Quelle */ }
+    }
+    throw new Error(`Historische Wechselkurse ${ccy} nicht verfügbar`);
   }
 
   /* ---------- Wechselkurse ---------- */
@@ -172,5 +201,5 @@
 
   function clearCache() { cache = { quotes: {}, hist: {}, coinIds: {}, fx: null }; persist(); }
 
-  window.Api = { getQuote, getHistory, getFx, toBase, rateToBase, clearCache, cachedFx: () => cache.fx };
+  window.Api = { getQuote, getHistory, getSeries, getFxSeries, getFx, toBase, rateToBase, clearCache, cachedFx: () => cache.fx };
 })();

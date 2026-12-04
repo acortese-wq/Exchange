@@ -106,8 +106,8 @@
   }
 
   /** Alle Kosten eines Auftrags in CHF. */
-  function costs(inst, side, qty, price) {
-    const rate = chfPer(inst.ccy);
+  function costs(inst, side, qty, price, rateIn) {
+    const rate = rateIn ?? chfPer(inst.ccy);
     if (rate == null || !(qty > 0) || !(price > 0)) return null;
     const T = tariff();
     const value = qty * price * rate;
@@ -118,7 +118,7 @@
       f.courtage = tierFee(value, T.tiers);
       f.stamp = value * (inst.dom === 'CH' ? T.stampCH : T.stampForeign) / 100;
       if (inst.cat === 'CH') f.exch = value * T.exchCH / 100;
-      else if (side === 'sell') f.exch = value * T.secSell / 100;
+      else if (side === 'sell' && inst.ccy === 'USD') f.exch = value * T.secSell / 100;
       if (inst.ccy !== 'CHF') f.fx = value * T.fxPct / 100;
     }
     for (const k of ['courtage', 'stamp', 'exch', 'fx', 'crypto']) f[k] = r2(f[k]);
@@ -713,6 +713,7 @@
     if (b.dataset.side && b.closest('#tkSide')) { ticket.side = b.dataset.side; ticket.limit = ''; resetLimit(); updatePreview(); return; }
     if (b.dataset.type && b.closest('#tkType')) { ticket.type = b.dataset.type; ticket.limit = ''; resetLimit(); updatePreview(); return; }
     if (b.id === 'tkSubmit') { submitOrder(parseFloat(b.dataset.qty)); return; }
+    if (b.id === 'btnBackApply') { applyBack(); return; }
     if (b.id === 'tkSignal') {
       const i = selected;
       const item = i.cat === 'CRYPTO' ? { assetClass: 'crypto', symbol: i.id, exchange: '', currency: 'CHF' }
@@ -802,6 +803,263 @@
     if (sim() && !loadedOnce) { loadedOnce = true; refresh(); }
     if (sim() && !sim().tourDone) setTimeout(() => tour(true), 300);
   }));
+
+
+  /* ================= ZEITREISE: rückwirkend gekauft ================= */
+  let backResult = null;
+  const isoDate = d => d.toISOString().slice(0, 10);
+  const fmtD = d => new Date(d + 'T12:00:00').toLocaleDateString('de-CH');
+
+  /** Portfolio-Position → Titel aus dem Katalog oder generischer Titel */
+  function instFromPortfolio(p) {
+    const sym = p.symbol.toUpperCase();
+    const hit = D.INSTRUMENTS.find(i => (i.id === sym || i.td === sym) && i.ccy === p.currency &&
+      (p.assetClass === 'crypto') === (i.cat === 'CRYPTO'));
+    if (hit) return hit;
+    const ch = p.exchange === 'SIX' || p.currency === 'CHF';
+    return {
+      id: sym, name: p.name || sym, generic: true, ccy: p.currency, dom: ch ? 'CH' : 'X',
+      cat: p.assetClass === 'crypto' ? 'CRYPTO' : ch ? 'CH' : p.assetClass === 'etf' ? 'ETF' : 'US',
+      hist: { assetClass: p.assetClass, symbol: sym, exchange: p.exchange, currency: p.currency }
+    };
+  }
+
+  function rateAt(pts, d) {
+    let r = pts[0][1];
+    for (const [pd, v] of pts) { if (pd <= d) r = v; else break; }
+    return r;
+  }
+
+  /** Kursreihe ab `start`: [{ d, price (Handelswährung), rate (CHF je Einheit) }] */
+  async function seriesFor(inst, start, fxStart, fxMemo) {
+    let ser, ccy = inst.ccy, factor = 1, approx = false;
+    if (inst.generic) ser = await Api.getSeries(inst.hist);
+    else if (isCrypto(inst)) ser = await Api.getSeries({ assetClass: 'crypto', symbol: inst.id, exchange: '', currency: 'CHF' });
+    else if (inst.cat === 'CH') {
+      try {
+        if (sixBlocked) throw new Error('SIX gesperrt');
+        ser = await Api.getSeries({ assetClass: 'stock', symbol: inst.td, exchange: 'SIX', currency: 'CHF' });
+      } catch (e) {
+        if (/Abfragelimit|API-Key/i.test(e.message) || !inst.adr) throw e;
+        sixBlocked = true;
+        ser = await Api.getSeries({ assetClass: 'stock', symbol: inst.adr[0], exchange: '', currency: 'USD' });
+        ccy = 'USD'; factor = 1 / inst.adr[1]; approx = true;
+      }
+    } else ser = await Api.getSeries({ assetClass: inst.cat === 'ETF' ? 'etf' : 'stock', symbol: inst.td, exchange: '', currency: 'USD' });
+
+    let fxPts = null, fxApprox = false;
+    if (ccy !== 'CHF') {
+      if (!fxMemo[ccy]) {
+        try { fxMemo[ccy] = await Api.getFxSeries(ccy, fxStart); }
+        catch { const r = chfPer(ccy); if (r == null) throw new Error(`Wechselkurs ${ccy} fehlt`); fxMemo[ccy] = [[fxStart, r]]; fxApprox = true; }
+      }
+      fxPts = fxMemo[ccy];
+    }
+    const pts = [];
+    ser.dates.forEach((d, i) => {
+      if (d < start) return;
+      const fxr = fxPts ? rateAt(fxPts, d) : 1;
+      if (approx) pts.push({ d, price: ser.closes[i] * factor * fxr, rate: 1 });
+      else pts.push({ d, price: ser.closes[i], rate: inst.ccy === 'CHF' ? 1 : fxr });
+    });
+    return { pts, approx, fxApprox };
+  }
+
+  function valueAt(row, d) {
+    let p = row.pts[0];
+    for (const x of row.pts) { if (x.d <= d) p = x; else break; }
+    return row.qty * p.price * p.rate;
+  }
+
+  async function runBack(form) {
+    const days = +form.days.value, source = form.source.value, basis = form.basis.value;
+    const out = $('#backOut');
+    const btn = $('#btnBack');
+    if (!fx) fx = await Api.getFx();
+    let items = [], skipped = [];
+    if (source === 'sim') {
+      if (!sim() || !positions().some(p => p.qty > 0)) { out.innerHTML = '<p class="warn">Dein Übungsdepot enthält noch keine Titel. Kaufe zuerst etwas oder wähle «Titel in meinem Portfolio».</p>'; return; }
+      items = positions().filter(p => p.qty > 0).map(p => ({ inst: INSTR[p.id], qty: p.qty, cost: p.cost }));
+    } else {
+      const ps = Store.computePositions(S.transactions).filter(p => p.qty > 0);
+      skipped = ps.filter(p => p.assetClass === 'derivative').map(p => [p.symbol, 'Derivate haben keine Kurshistorie']);
+      items = ps.filter(p => p.assetClass !== 'derivative').map(p => ({ inst: instFromPortfolio(p), qty: p.qty, cost: p.cost * (chfPer(p.currency) ?? 1) }));
+      if (!items.length) { out.innerHTML = '<p class="warn">In deinem Portfolio sind keine Titel eingetragen (Tab «Portfolio»).</p>'; return; }
+    }
+
+    const startD = new Date(); startD.setDate(startD.getDate() - days);
+    const start = isoDate(startD);
+    const fxStartD = new Date(startD); fxStartD.setDate(fxStartD.getDate() - 7);
+    const fxStart = isoDate(fxStartD);
+    const fxMemo = {};
+    btn.disabled = true;
+    const rows = [];
+    try {
+      for (const [n, it] of items.entries()) {
+        btn.textContent = `Lade Kursverlauf ${n + 1}/${items.length} …`;
+        try {
+          const { pts, approx, fxApprox } = await seriesFor(it.inst, start, fxStart, fxMemo);
+          if (!pts.length) { skipped.push([it.inst.name, 'keine Kurse im Zeitraum']); continue; }
+          const buy = pts[0], last = pts[pts.length - 1];
+          let qty = it.qty;
+          if (basis === 'amount') {
+            const unit = buy.price * buy.rate;
+            qty = isCrypto(it.inst) ? Math.floor(it.cost / unit / 1.01 * 1e6) / 1e6 : Math.floor((it.cost - tierFee(it.cost, tariff().tiers)) / (unit * 1.012));
+          }
+          if (!(qty > 0)) { skipped.push([it.inst.name, 'Betrag reicht nicht für 1 Stück']); continue; }
+          const buyC = costs(it.inst, 'buy', qty, buy.price, buy.rate);
+          const sellC = costs(it.inst, 'sell', qty, last.price, last.rate);
+          rows.push({ inst: it.inst, qty, pts, buy, last, buyC, sellC, approx, fxApprox, valueNow: qty * last.price * last.rate });
+        } catch (e) { skipped.push([it.inst.name, e.message]); }
+      }
+      let bench = null;
+      try {
+        btn.textContent = 'Lade Vergleich Schweizer Markt …';
+        const b = await seriesFor(INSTR.EWL, start, fxStart, fxMemo);
+        if (b.pts.length) bench = b.pts.map(p => ({ d: p.d, v: p.price * p.rate }));
+      } catch { /* ohne Vergleich */ }
+      if (!rows.length) {
+        out.innerHTML = `<p class="warn">Für keinen Titel waren historische Kurse verfügbar.</p>${skippedHtml(skipped)}`;
+        return;
+      }
+      const dates = [...new Set(rows.flatMap(r => r.pts.map(p => p.d)))].sort();
+      const invested = rows.reduce((a, r) => a + r.buyC.cash, 0);
+      const values = dates.map(d => rows.reduce((a, r) => a + valueAt(r, d), 0));
+      const benchVals = bench ? dates.map(d => { let v = bench[0].v; for (const x of bench) { if (x.d <= d) v = x.v; else break; } return invested * v / bench[0].v; }) : null;
+      let peak = -Infinity, maxDD = 0, ddDate = null;
+      values.forEach((v, i) => { peak = Math.max(peak, v); const dd = v / peak - 1; if (dd < maxDD) { maxDD = dd; ddDate = dates[i]; } });
+      backResult = { days, source, basis, start, rows, skipped, dates, values, benchVals, bench, invested, maxDD, ddDate };
+      renderBack();
+    } finally {
+      btn.disabled = false; btn.textContent = 'Zeitreise berechnen';
+    }
+  }
+
+  function skippedHtml(sk) {
+    return sk.length ? `<p class="muted small">Nicht berücksichtigt: ${sk.map(([n, w]) => `${esc(n)} (${esc(w)})`).join(' · ')}</p>` : '';
+  }
+
+  function renderBack() {
+    const r = backResult;
+    const valueNow = r.rows.reduce((a, x) => a + x.valueNow, 0);
+    const netNow = r.rows.reduce((a, x) => a + x.sellC.cash, 0);
+    const gain = netNow - r.invested, gainPct = gain / r.invested * 100;
+    const fees = r.rows.reduce((a, x) => a + x.buyC.total + x.sellC.total, 0);
+    const benchNow = r.benchVals ? r.benchVals[r.benchVals.length - 1] : null;
+    const benchPct = benchNow != null ? (benchNow / r.invested - 1) * 100 : null;
+    const minV = Math.min(...r.values), minIdx = r.values.indexOf(minV);
+    const k = (l, v, sub = '') => `<div class="kpi"><span class="kpi-label">${l}</span><span class="kpi-value">${v}</span>${sub ? `<span class="kpi-sub">${sub}</span>` : ''}</div>`;
+    const firstBuy = r.rows.map(x => x.buy.d).sort()[0];
+    const generic = r.rows.filter(x => x.inst.generic).length;
+
+    let compare = '';
+    if (benchPct != null) compare = gainPct >= benchPct
+      ? `Damit warst du <b>besser als der Schweizer Aktienmarkt</b> (${pct(benchPct)} im gleichen Zeitraum, ohne Gebühren).`
+      : `Der Schweizer Aktienmarkt hätte im gleichen Zeitraum ${pct(benchPct)} gebracht (ohne Gebühren). Ein einfacher Index-ETF wäre also besser gewesen.`;
+
+    $('#backOut').innerHTML = `
+      <div class="back-verdict ${gain >= 0 ? 'up' : 'down'}">
+        <b>${gain >= 0 ? '📈' : '📉'} Hättest du am ${fmtD(firstBuy)} gekauft, hättest du heute nach allen Kosten ${gain >= 0 ? 'einen Gewinn' : 'einen Verlust'} von ${sChf(gain)} (${pct(gainPct)}).</b>
+        <p>${compare}</p>
+        <p>Zwischendurch lag dein Depot bis zu <b>${pct(r.maxDD * 100)}</b> unter seinem bisherigen Höchststand${r.ddDate ? ` (am ${fmtD(r.ddDate)})` : ''}. Solche Rückschläge muss man aushalten können, ohne in Panik zu verkaufen.</p>
+        <p>Gebühren für Kauf und Verkauf zusammen: <b>${chf(fees)}</b> (${nf(2).format(fees / r.invested * 100)} % des Einsatzes).</p>
+      </div>
+      <div class="back-summary">
+        ${k('Investiert damals', chf(r.invested), 'inkl. Kaufgebühren')}
+        ${k('Wert heute', chf(valueNow), 'letzter Schlusskurs')}
+        ${k(term('Netto-Erlös', 'Netto bei Verkauf'), chf(netNow), 'nach Verkaufsgebühren')}
+        ${k('Ergebnis nach Kosten', `<span class="${cls(gain)}">${sChf(gain)}</span>`, `<span class="${cls(gainPct)}">${pct(gainPct)}</span>`)}
+        ${k(term('Benchmark', 'Schweizer Markt'), benchPct == null ? '–' : `<span class="${cls(benchPct)}">${pct(benchPct)}</span>`, 'gleicher Betrag, ohne Gebühren')}
+        ${k('Tiefster Stand', chf(minV), `am ${fmtD(r.dates[minIdx])}`)}
+      </div>
+      <div class="card-head">
+        <h3>Verlauf Tag für Tag (Wert deiner Titel in CHF)</h3>
+        <div class="legend"><span><i style="background:var(--accent)"></i>Deine Titel</span><span><i style="background:var(--c-sma200)"></i>Schweizer Markt</span><span><i style="background:var(--ink-soft)"></i>Einsatz inkl. Kaufgebühren</span></div>
+      </div>
+      <canvas id="chartBack" height="260"></canvas>
+      <div class="table-wrap mt">
+        <table class="table">
+          <thead><tr><th>Titel</th><th>Gekauft am</th><th class="num">Stück</th><th class="num">Kurs damals</th><th class="num">Kurs heute</th><th class="num">Kurs-Veränderung</th><th class="num">${term('Währungswechsel', 'Währungseffekt')}</th><th class="num">${term('Einstandspreis', 'Einstand')}</th><th class="num">Netto heute</th><th class="num">G/V nach Kosten</th></tr></thead>
+          <tbody>${r.rows.sort((a, b) => (b.sellC.cash - b.buyC.cash) - (a.sellC.cash - a.buyC.cash)).map(x => {
+            const g = x.sellC.cash - x.buyC.cash;
+            const chg = (x.last.price / x.buy.price - 1) * 100;
+            const fxEff = x.inst.ccy !== 'CHF' ? (x.last.rate / x.buy.rate - 1) * 100 : null;
+            return `<tr>
+              <td><span class="sym">${esc(x.inst.name)}</span><span class="sub">${esc(x.inst.id)} · ${x.inst.ccy}${x.approx ? ' · ≈ über New York' : ''}${x.inst.generic ? ' · nur Rückblick' : ''}</span></td>
+              <td>${fmtD(x.buy.d)}</td>
+              <td class="num">${qf(x.qty, isCrypto(x.inst))}</td>
+              <td class="num">${px(x.buy.price)} ${x.inst.ccy}</td>
+              <td class="num">${px(x.last.price)} ${x.inst.ccy}</td>
+              <td class="num ${cls(chg)}">${pct(chg)}</td>
+              <td class="num ${cls(fxEff)}">${fxEff == null ? '–' : pct(fxEff)}</td>
+              <td class="num">${chf(x.buyC.cash)}</td>
+              <td class="num">${chf(x.sellC.cash)}</td>
+              <td class="num ${cls(g)}">${sChf(g)}<span class="sub">${pct(g / x.buyC.cash * 100)}</span></td></tr>`;
+          }).join('')}</tbody>
+        </table>
+      </div>
+      ${skippedHtml(r.skipped)}
+      <p class="muted small">Gerechnet mit Tagesschlusskursen und EZB-Wechselkursen. Dividenden sind nicht enthalten. ${r.rows.some(x => x.fxApprox) ? 'Für einzelne Währungen fehlten historische Wechselkurse, dort wurde der heutige Kurs verwendet.' : ''}</p>
+      ${r.rows.length - generic > 0 ? `<button type="button" class="btn btn-primary mt" id="btnBackApply">Übungsdepot auf diesen Stand setzen (Start am ${fmtD(r.start)})</button>
+      <p class="muted small">Dein Übungsdepot wird so neu aufgebaut, als hättest du diese Käufe damals gemacht. Ab dann übst du mit echten Kursen weiter. ${generic ? `${generic} Titel aus deinem Portfolio sind nicht im Übungskatalog und werden dabei weggelassen.` : ''}</p>` : ''}`;
+    drawBack();
+  }
+
+  function drawBack() {
+    const c = $('#chartBack');
+    if (!c || !backResult || !$('#simBack').open || !$('#tab-sim').classList.contains('active')) return;
+    const r = backResult;
+    const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+    const series = [{ data: r.dates.map(() => r.invested), color: css('--ink-soft'), width: 1 }];
+    if (r.benchVals) series.push({ data: r.benchVals, color: css('--c-sma200'), width: 1.5 });
+    series.push({ data: r.values, color: css('--accent'), width: 2.2 });
+    Charts.multiLine(c, r.dates.map(d => fmtD(d).slice(0, 5)), series);
+  }
+
+  function applyBack() {
+    const r = backResult;
+    const rows = r.rows.filter(x => !x.inst.generic);
+    if (!rows.length) return;
+    const totalCost = rows.reduce((a, x) => a + x.buyC.cash, 0);
+    let cap = sim() ? sim().startCapital : 10000;
+    if (totalCost > cap) cap = Math.ceil(totalCost / 1000) * 1000;
+    if (!confirm(`Übungsdepot neu aufbauen, als hättest du am ${fmtD(r.start)} mit ${chf(cap, 0)} gestartet und diese ${rows.length} Titel gekauft?\n\nDein bisheriges Übungsdepot (Käufe, Verkäufe, Aufträge) wird dabei ersetzt.`)) return;
+    const cash = r2(cap - totalCost);
+    const trades = rows.map(x => ({
+      id: Store.uid(), ts: new Date(x.buy.d + 'T16:00:00').getTime(), inst: x.inst.id, side: 'buy', type: 'market', qty: x.qty,
+      price: x.buy.price, ccy: x.inst.ccy, rate: x.buy.rate, value: r2(x.buyC.value),
+      fees: { courtage: x.buyC.courtage, stamp: x.buyC.stamp, exch: x.buyC.exch, fx: x.buyC.fx, crypto: x.buyC.crypto, total: x.buyC.total },
+      cash: x.buyC.cash, approx: x.approx
+    }));
+    const b0 = r.bench ? r.bench[0].v : null;
+    const snapshots = r.dates.map(d => {
+      const v = cash + rows.reduce((a, x) => a + valueAt(x, d), 0);
+      let bv = null;
+      if (r.bench) { let e = b0; for (const p of r.bench) { if (p.d <= d) e = p.v; else break; } bv = r2(cap * e / b0); }
+      return { d, value: r2(v), bench: bv };
+    });
+    snapshots.unshift({ d: r.start, value: cap, bench: r.bench ? cap : null });
+    S.sim = {
+      started: new Date(r.start + 'T09:00:00').getTime(), startCapital: cap, cash, trades, orders: [], snapshots,
+      benchStart: r.bench ? { price: b0, date: r.start } : null,
+      tariff: (sim() && sim().tariff) || JSON.parse(JSON.stringify(D.DEFAULT_TARIFF)), tourDone: true, backdated: r.days
+    };
+    Store.save();
+    $('#simBack').open = false;
+    toast(`⏪ Übungsdepot zurückdatiert auf den ${fmtD(r.start)}. Viel Spass beim Weiterüben!`, 'ok');
+    render();
+    refresh();
+  }
+
+  $('#formBack').addEventListener('submit', e => { e.preventDefault(); runBack(e.target); });
+  $('#simBack').addEventListener('toggle', () => {
+    if (!$('#simBack').open) return;
+    const f = $('#formBack');
+    const hasSim = sim() && positions().some(p => p.qty > 0);
+    if (!backResult) f.source.value = hasSim ? 'sim' : 'portfolio';
+    drawBack();
+  });
+  window.addEventListener('resize', () => { clearTimeout(drawBack.t); drawBack.t = setTimeout(drawBack, 150); });
 
   if (!selected) selected = INSTR.VT;
   render();

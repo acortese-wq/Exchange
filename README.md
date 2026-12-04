@@ -32,6 +32,8 @@ Nicht berücksichtigt: Depotgebühren, Dividenden und Verrechnungssteuer, Feiert
 
 **Schweizer Aktien:** Liefert der Twelve-Data-Plan keine SIX-Kurse, wird der Kurs über die US-Kotierung (z.B. NVS, UBS, NSRGY) in CHF umgerechnet und als «≈ Näherung» markiert. Die Umrechnungsverhältnisse (ADR-Ratio) stehen in `js/sim-data.js` und sollten bei Abweichungen geprüft werden.
 
+**⏪ Zeitreise:** Rechnet nach, was aus den eingetragenen Titeln (Übungsdepot oder Portfolio) geworden wäre, wenn man sie vor 30/90/180/365 Tagen gekauft hätte: mit historischen Schlusskursen, EZB-Wechselkursen und allen Gebühren. Gezeigt werden Tagesverlauf, Vergleich mit dem Schweizer Markt, grösster Zwischenverlust und Währungseffekt. Auf Wunsch wird das Übungsdepot auf diesen Stand zurückdatiert.
+
 **Aufträge:** Limit-, Stop- und ausserbörsliche Market-Aufträge werden bei jeder Kursprüfung kontrolliert. Das geschieht nur, solange die App geöffnet ist.
 
 ## Kursquellen

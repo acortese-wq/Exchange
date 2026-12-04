@@ -263,3 +263,9 @@ dialog.wide { width: min(820px, 96vw); }
 #simKpis { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
 #simKpis .kpi-value { font-size: 1.15rem; white-space: nowrap; }
 #tblSimPos td, #tblSimPos th { padding: 8px 7px; }
+#simBack summary h2 { font-size: 1.05rem; }
+.back-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 14px 0; }
+.back-verdict { border-radius: 10px; padding: 12px 14px; margin: 12px 0; }
+.back-verdict.up { background: rgba(46,160,67,.1); border: 1px solid rgba(46,160,67,.4); color: var(--ink); }
+.back-verdict.down { background: rgba(248,81,73,.1); border: 1px solid rgba(248,81,73,.4); color: var(--ink); }
+.back-verdict p { margin: 4px 0 0; color: var(--ink-soft); font-size: .9rem; }
