@@ -1,505 +1,147 @@
 <!DOCTYPE html>
 <html lang="de-CH">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>EXChange – Börsenhandel-Assistent</title>
-  <meta name="description" content="EXChange: Portfolio-Tracker, Kauf-/Verkaufsignale, Positionsrechner und Handelsjournal für Aktien, ETFs, Krypto und Derivate.">
-  <link rel="stylesheet" href="css/styles.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Passfahrt – Motorradmekka Graubünden in 3D</title>
+  <meta name="description" content="Die schönsten Pässe und Rundtouren rund um Graubünden in 3D abfahren – mit Kehren-Zähler, Kurvenwarnung, Pass-Infos und Tourplaner.">
+  <meta name="author" content="Alessandro Cortese">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><path d='M4 54 L24 18 L34 34 L42 24 L60 54 Z' fill='%23ff6b1a'/><path d='M24 18 L29 27 L24 24 L19 27 Z' fill='white'/></svg>">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/cesium@1.148.1/Build/Cesium/Widgets/widgets.css">
+  <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <span class="logo">EX<b>Change</b></span>
-      <span class="tagline">Börsenhandel-Assistent</span>
+  <div id="viewer"></div>
+
+  <!-- Seitenleiste -->
+  <aside id="side" class="side">
+    <header class="brand">
+      <svg viewBox="0 0 64 64" class="logo" aria-hidden="true"><path d="M4 54 L24 18 L34 34 L42 24 L60 54 Z" fill="currentColor"/><path d="M24 18 L29 27 L24 24 L19 27 Z" fill="#fff"/></svg>
+      <div>
+        <h1>Passfahrt</h1>
+        <p>Motorradmekka Graubünden · 3D</p>
+      </div>
+      <button id="sideToggle" class="icon-btn" title="Seitenleiste ein-/ausblenden" aria-label="Seitenleiste ein-/ausblenden">☰</button>
+    </header>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="list" role="tab">Pässe &amp; Touren</button>
+      <button class="tab" data-tab="planner" role="tab">Tourplaner</button>
+    </nav>
+
+    <!-- Liste -->
+    <section id="tab-list" class="tab-body">
+      <div class="filters">
+        <div class="chips" id="badgeFilter">
+          <button class="chip active" data-badge="">Alle</button>
+          <button class="chip moto" data-badge="moto">🏍 Kurvenparadies</button>
+          <button class="chip cabrio" data-badge="cabrio">🚗 Cabrio-Genuss</button>
+          <button class="chip pano" data-badge="panorama">🏞 Panorama</button>
+        </div>
+        <div class="chips small" id="regionFilter"></div>
+        <label class="sort">Sortieren
+          <select id="sortSel">
+            <option value="default">Empfehlung</option>
+            <option value="hairpins">Meiste Kehren</option>
+            <option value="curves">Kurven pro km</option>
+            <option value="height">Passhöhe</option>
+            <option value="length">Länge</option>
+          </select>
+        </label>
+      </div>
+      <div id="routeList" class="cards"></div>
+    </section>
+
+    <!-- Detail -->
+    <section id="tab-detail" class="tab-body hidden"></section>
+
+    <!-- Tourplaner -->
+    <section id="tab-planner" class="tab-body hidden">
+      <p class="hint">Stelle deine eigene Tagestour zusammen: Pässe hinzufügen, Reihenfolge und Richtung anpassen – Fahrzeit und Kehren werden laufend berechnet.</p>
+      <div class="plan-opts">
+        <label>Fahrzeug
+          <select id="planVehicle"><option value="moto">🏍 Töff</option><option value="cabrio">🚗 Cabrio</option></select>
+        </label>
+        <label>Pausen
+          <select id="planPause"><option value="0">keine</option><option value="10" selected>10 Min. pro Pass</option><option value="20">20 Min. pro Pass</option></select>
+        </label>
+      </div>
+      <ol id="planList" class="plan-list"></ol>
+      <div id="planStats" class="plan-stats"></div>
+      <div class="plan-actions">
+        <button id="planDrive" class="btn primary" disabled>▶ Tour in 3D abfahren</button>
+        <button id="planShare" class="btn" disabled>🔗 Link kopieren</button>
+        <button id="planClear" class="btn ghost" disabled>Leeren</button>
+      </div>
+      <h3 class="sub-h">Pässe hinzufügen</h3>
+      <div id="planAdd" class="plan-add"></div>
+    </section>
+
+    <footer class="side-foot">
+      <span>Urheber: Alessandro Cortese</span>
+      <span>Geodaten © swisstopo · Satellitenbild ausserhalb CH: Sentinel-2 cloudless by EOX</span>
+    </footer>
+  </aside>
+  <button id="sideOpen" class="side-open hidden" title="Seitenleiste öffnen">☰ Pässe</button>
+
+  <!-- Kamera & Ebenen -->
+  <div id="camBar" class="cam-bar hidden">
+    <div class="seg" id="camSeg">
+      <button data-cam="cockpit" title="Sicht vom Fahrersitz (Taste 1)">👁 Cockpit</button>
+      <button data-cam="chase" class="active" title="Hinter dem Fahrzeug (Taste 2)">🎥 Verfolger</button>
+      <button data-cam="drone" title="Von oben schräg hinten (Taste 3)">🛩 Drohne</button>
+      <button data-cam="free" title="Frei bewegen mit der Maus (Taste 4)">🖐 Frei</button>
     </div>
-    <div class="topbar-actions">
-      <span id="lastUpdate" class="muted small">Noch nicht aktualisiert</span>
-      <button id="btnRefresh" class="btn btn-primary" type="button">⟳ Kurse aktualisieren</button>
+    <div class="seg" id="vehSeg">
+      <button data-veh="moto" class="active" title="Motorrad">🏍</button>
+      <button data-veh="cabrio" title="Cabrio">🚗</button>
     </div>
-  </header>
+    <button id="exitDrive" class="icon-btn" title="Fahrt beenden (Esc)">✕</button>
+  </div>
+  <div class="layer-bar">
+    <label><input type="checkbox" id="lyrBuildings" checked> Gebäude</label>
+    <label><input type="checkbox" id="lyrTrees"> Bäume</label>
+    <label><input type="checkbox" id="lyrLine" checked> Route</label>
+    <button id="homeBtn" class="icon-btn" title="Übersicht Motorradmekka">⌂</button>
+  </div>
 
-  <nav class="tabs" role="tablist">
-    <button class="tab active" data-tab="portfolio" role="tab">Portfolio</button>
-    <button class="tab" data-tab="sim" role="tab">🎓 Übungsdepot</button>
-    <button class="tab" data-tab="signale" role="tab">Signale</button>
-    <button class="tab" data-tab="rechner" role="tab">Positionsrechner</button>
-    <button class="tab" data-tab="journal" role="tab">Handelsjournal</button>
-    <button class="tab" data-tab="daten" role="tab">Einstellungen &amp; Daten</button>
-  </nav>
+  <!-- Kurvenwarnung -->
+  <div id="warn" class="warn hidden"></div>
+  <div id="toast" class="toast hidden"></div>
 
-  <main>
-    <!-- ============ PORTFOLIO ============ -->
-    <section id="tab-portfolio" class="panel active">
-      <div id="apiHint" class="notice hidden"></div>
-
-      <div class="kpis">
-        <div class="kpi"><span class="kpi-label">Gesamtwert</span><span class="kpi-value" id="kpiValue">–</span></div>
-        <div class="kpi"><span class="kpi-label">Investiert (Einstand)</span><span class="kpi-value" id="kpiCost">–</span></div>
-        <div class="kpi"><span class="kpi-label">Unrealisiert G/V</span><span class="kpi-value" id="kpiUnreal">–</span></div>
-        <div class="kpi"><span class="kpi-label">Realisiert G/V</span><span class="kpi-value" id="kpiReal">–</span></div>
-        <div class="kpi"><span class="kpi-label">Heute</span><span class="kpi-value" id="kpiDay">–</span></div>
+  <!-- HUD -->
+  <div id="hud" class="hud hidden">
+    <div class="hud-left">
+      <button id="playBtn" class="play" title="Start/Pause (Leertaste)">▶</button>
+      <div class="speed"><b id="spd">0</b><small>km/h</small></div>
+      <div class="hud-ctl">
+        <div class="seg mini" id="driveSeg">
+          <button data-drive="auto" class="active" title="Automatisch mit angepasstem Tempo">Auto</button>
+          <button data-drive="self" title="Selbst fahren: ↑ Gas, ↓ Bremse">Selbst</button>
+        </div>
+        <select id="tlSel" title="Zeitraffer">
+          <option value="1">1×</option><option value="2">2×</option><option value="5" selected>5×</option><option value="10">10×</option><option value="30">30×</option>
+        </select>
       </div>
-
-      <div class="card">
-        <div class="card-head">
-          <h2>Positionen</h2>
-          <button class="btn btn-primary" type="button" id="btnAddTx">+ Kauf / Verkauf erfassen</button>
-        </div>
-        <div class="table-wrap">
-          <table class="table" id="tblPositions">
-            <thead>
-              <tr>
-                <th>Titel</th><th>Klasse</th><th class="num">Menge</th><th class="num">Ø Einstand</th>
-                <th class="num">Kurs</th><th class="num">Tag</th><th class="num">Wert</th>
-                <th class="num">Wert <span class="baseCcy">CHF</span></th><th class="num">G/V</th><th class="num">G/V %</th><th></th>
-              </tr>
-            </thead>
-            <tbody></tbody>
-          </table>
-        </div>
-        <p class="empty hidden" id="emptyPositions">Noch keine Positionen. Erfasse deinen ersten Kauf mit «+ Kauf / Verkauf erfassen».</p>
-      </div>
-
-      <div class="grid-2">
-        <div class="card">
-          <h2>Aufteilung nach Anlageklasse</h2>
-          <div id="allocClass" class="bars"></div>
-          <h3 class="mt">Aufteilung nach Währung</h3>
-          <div id="allocCcy" class="bars"></div>
-        </div>
-        <div class="card">
-          <div class="card-head">
-            <h2>Watchlist &amp; Kursalarme</h2>
-            <button class="btn" type="button" id="btnAddWatch">+ Titel beobachten</button>
-          </div>
-          <div class="table-wrap">
-            <table class="table" id="tblWatch">
-              <thead><tr><th>Titel</th><th class="num">Kurs</th><th class="num">Tag</th><th class="num">Alarm ≤</th><th class="num">Alarm ≥</th><th></th></tr></thead>
-              <tbody></tbody>
-            </table>
-          </div>
-          <p class="empty hidden" id="emptyWatch">Keine beobachteten Titel.</p>
-        </div>
-      </div>
-
-      <details class="card">
-        <summary><h2 class="inline">Transaktionen</h2> <span class="muted small" id="txCount"></span></summary>
-        <div class="table-wrap">
-          <table class="table" id="tblTx">
-            <thead><tr><th>Datum</th><th>Typ</th><th>Titel</th><th class="num">Menge</th><th class="num">Kurs</th><th class="num">Gebühren</th><th class="num">Total</th><th>Notiz</th><th></th></tr></thead>
-            <tbody></tbody>
-          </table>
-        </div>
-      </details>
-    </section>
-
-    <!-- ============ ÜBUNGSDEPOT (SIMULATION) ============ -->
-    <section id="tab-sim" class="panel">
-      <div id="simStart" class="card sim-start hidden">
-        <h2>🎓 Übungsdepot: Börse üben mit echten Kursen und echten Kosten</h2>
-        <p>Du bekommst virtuelles Geld und handelst damit echte Titel zu aktuellen Börsenkursen: Schweizer und US-Aktien, ETFs und Krypto. Jeder Kauf und Verkauf kostet dich Gebühren wie bei einer Online-Bank (Tarif nach Swissquote-Vorbild). So lernst du ohne Risiko, was sich lohnt und was nicht.</p>
-        <ul class="tips">
-          <li><b>Echtes Geld wird nie bewegt.</b> Alles bleibt in deinem Browser.</li>
-          <li><b>Kosten zählen:</b> Vor jedem Auftrag siehst du, was er dich kostet und ab welchem Kurs du im Plus bist.</li>
-          <li><b>Lernhilfen:</b> Unterstrichene Begriffe <span class="term" data-term="Courtage">wie diesen</span> antippen, dann erscheint eine Erklärung.</li>
-        </ul>
-        <form id="formSimStart" class="form-row mt">
-          <label>Virtuelles Startkapital (CHF) <input type="number" name="capital" value="10000" min="1000" step="1000" required></label>
-          <button class="btn btn-primary" type="submit">Übungsdepot eröffnen</button>
-        </form>
-      </div>
-
-
-      <details class="card" id="simBack">
-        <summary><h2 class="inline">⏪ Zeitreise: Was wäre, wenn ich vor 90 Tagen gekauft hätte?</h2></summary>
-        <p class="muted">Die App kauft deine eingetragenen Titel rückwirkend zum damaligen Schlusskurs und Wechselkurs, inkl. aller Gebühren, und zeigt dir Tag für Tag, wie sich dein Geld entwickelt hätte.</p>
-        <form id="formBack" class="form-row">
-          <label>Welche Titel?
-            <select name="source"><option value="sim">Titel in meinem Übungsdepot</option><option value="portfolio">Titel in meinem Portfolio</option></select>
-          </label>
-          <label>Gekauft vor
-            <select name="days"><option value="30">30 Tagen</option><option value="90" selected>90 Tagen</option><option value="180">180 Tagen</option><option value="365">1 Jahr</option></select>
-          </label>
-          <label>Menge
-            <select name="basis"><option value="qty">gleiche Stückzahl wie heute</option><option value="amount">gleicher Betrag (CHF) wie heute investiert</option></select>
-          </label>
-          <button class="btn btn-primary" type="submit" id="btnBack">Zeitreise berechnen</button>
-        </form>
-        <div id="backOut" class="mt"></div>
-      </details>
-      <div id="simMain" class="hidden">
-        <div id="simHint" class="notice hidden"></div>
-        <div class="sim-toolbar">
-          <span class="muted small" id="simInfo"></span>
-          <div class="sim-toolbar-btns">
-            <button class="btn" type="button" id="btnSimRefresh">⟳ Kurse &amp; Aufträge prüfen</button>
-            <button class="btn" type="button" id="btnLexikon">📖 Lexikon</button>
-            <button class="btn" type="button" id="btnTour">🧭 Einführung</button>
-            <button class="btn" type="button" id="btnTariff">⚙ Gebührentarif</button>
-            <button class="btn btn-danger" type="button" id="btnSimReset">Neu starten</button>
-          </div>
-        </div>
-
-        <div class="kpis" id="simKpis"></div>
-
-        <div class="sim-grid">
-          <div class="card" id="simMarket">
-            <h2>1. Titel auswählen</h2>
-            <div class="chips" id="simCats"></div>
-            <input type="search" id="simSearch" placeholder="Suchen: Name oder Kürzel …" class="full">
-            <div class="instr-list" id="simList"></div>
-          </div>
-          <div class="card" id="simTicket">
-            <h2>2. Auftrag erfassen</h2>
-            <div id="simTicketBody"><p class="muted">Wähle links einen Titel aus.</p></div>
-          </div>
-        </div>
-
-        <div class="card" id="simDepot">
-          <h2>Mein Übungsdepot</h2>
-          <div class="table-wrap">
-            <table class="table" id="tblSimPos">
-              <thead><tr><th>Titel</th><th class="num">Stück</th><th class="num"><span class="term" data-term="Einstandspreis">Einstand</span> total</th><th class="num">Kurs</th><th class="num">Wert CHF</th><th class="num"><span class="term" data-term="Netto-Erlös">Netto bei Verkauf</span></th><th class="num">G/V nach Kosten</th><th></th></tr></thead>
-              <tbody></tbody>
-            </table>
-          </div>
-          <p class="empty hidden" id="simEmpty">Noch keine Titel im Depot. Kaufe deinen ersten Titel oben.</p>
-          <h3 class="mt">Offene Aufträge</h3>
-          <div class="table-wrap">
-            <table class="table" id="tblSimOrders">
-              <thead><tr><th>Erteilt</th><th>Auftrag</th><th>Titel</th><th class="num">Stück</th><th class="num">Bedingung</th><th class="num">Aktueller Kurs</th><th>Gültig bis</th><th></th></tr></thead>
-              <tbody></tbody>
-            </table>
-          </div>
-          <p class="empty hidden" id="simNoOrders">Keine offenen Aufträge.</p>
-        </div>
-
-        <div class="grid-2">
-          <div class="card">
-            <div class="card-head">
-              <h3>Verlauf: Mein Depot vs. <span class="term" data-term="Benchmark">Schweizer Aktienmarkt</span></h3>
-              <div class="legend"><span><i style="background:var(--accent)"></i>Mein Depot</span><span><i style="background:var(--c-sma200)"></i>Schweizer Markt (gleicher Startbetrag)</span></div>
-            </div>
-            <canvas id="chartSim" height="240"></canvas>
-            <p class="muted small" id="simBenchText"></p>
-          </div>
-          <div class="card">
-            <h3>Was hat mich das Handeln gekostet?</h3>
-            <div id="simCosts"></div>
-          </div>
-        </div>
-
-        <details class="card">
-          <summary><h2 class="inline">Alle Käufe und Verkäufe</h2> <span class="muted small" id="simTxCount"></span></summary>
-          <div class="table-wrap">
-            <table class="table" id="tblSimTx">
-              <thead><tr><th>Zeitpunkt</th><th>Art</th><th>Titel</th><th class="num">Stück</th><th class="num">Kurs</th><th class="num">Kurswert CHF</th><th class="num">Kosten CHF</th><th class="num">Belastung / Gutschrift</th></tr></thead>
-              <tbody></tbody>
-            </table>
-          </div>
-        </details>
-      </div>
-      <p class="disclaimer">Simulation zu Lernzwecken. Kurse teils verzögert, Gebühren nach öffentlichem Swissquote-Tarif nachgebildet (unverbindlich, unter «Gebührentarif» anpassbar). Keine Anlageberatung.</p>
-    </section>
-
-    <!-- ============ SIGNALE ============ -->
-    <section id="tab-signale" class="panel">
-      <div class="card">
-        <h2>Technische Analyse &amp; Kauf-/Verkaufsignale</h2>
-        <form id="formSignal" class="form-row">
-          <label>Aus Portfolio / Watchlist
-            <select id="sigPick"><option value="">– manuell eingeben –</option></select>
-          </label>
-          <label>Klasse
-            <select id="sigClass" name="assetClass">
-              <option value="stock">Aktie</option><option value="etf">ETF / Fonds</option><option value="crypto">Krypto</option>
-            </select>
-          </label>
-          <label>Symbol <input id="sigSymbol" required placeholder="z.B. AAPL, NESN, BTC"></label>
-          <label>Börse <input id="sigExchange" placeholder="optional, z.B. SIX"></label>
-          <label>Währung
-            <select id="sigCcy"></select>
-          </label>
-          <button class="btn btn-primary" type="submit">Analysieren</button>
-        </form>
-      </div>
-
-      <div id="sigResult" class="hidden">
-        <div class="grid-2">
-          <div class="card verdict" id="sigVerdict"></div>
-          <div class="card">
-            <h3>Kennzahlen</h3>
-            <table class="table compact" id="sigStats"><tbody></tbody></table>
-          </div>
-        </div>
-        <div class="card">
-          <div class="card-head">
-            <h3>Kursverlauf (1 Jahr) mit SMA 50/200 und Bollinger-Bändern</h3>
-            <div class="legend">
-              <span><i style="background:var(--c-price)"></i>Kurs</span>
-              <span><i style="background:var(--c-sma50)"></i>SMA 50</span>
-              <span><i style="background:var(--c-sma200)"></i>SMA 200</span>
-              <span><i class="band"></i>Bollinger 20/2</span>
-            </div>
-          </div>
-          <canvas id="chartPrice" height="320"></canvas>
-          <h3 class="mt">RSI (14)</h3>
-          <canvas id="chartRsi" height="120"></canvas>
-        </div>
-        <div class="card">
-          <h3>Einzelne Indikatoren</h3>
-          <table class="table" id="sigIndicators">
-            <thead><tr><th>Indikator</th><th>Wert</th><th>Signal</th><th>Bedeutung</th></tr></thead>
-            <tbody></tbody>
-          </table>
-          <button class="btn mt" type="button" id="btnSigToCalc">→ In Positionsrechner übernehmen</button>
-        </div>
-      </div>
-      <p class="disclaimer">Die Signale beruhen ausschliesslich auf historischen Kursen und sind keine Anlageberatung. Technische Indikatoren liefern Wahrscheinlichkeiten, keine Gewissheiten.</p>
-    </section>
-
-    <!-- ============ POSITIONSRECHNER ============ -->
-    <section id="tab-rechner" class="panel">
-      <div class="grid-2">
-        <div class="card">
-          <h2>Positionsrechner</h2>
-          <form id="formCalc" class="form-grid">
-            <label>Kontogrösse (<span class="baseCcy">CHF</span>) <input type="number" step="any" name="account" value="10000"></label>
-            <label>Risiko pro Trade (%) <input type="number" step="any" name="riskPct" value="1"></label>
-            <label>Richtung
-              <select name="direction"><option value="long">Long (Kauf)</option><option value="short">Short (Leerverkauf)</option></select>
-            </label>
-            <label>Währung des Titels <select name="ccy" id="calcCcy"></select></label>
-            <label>Wechselkurs (1 Einheit = x <span class="baseCcy">CHF</span>) <input type="number" step="any" name="fx" value="1"></label>
-            <label>Einstiegskurs <input type="number" step="any" name="entry" placeholder="z.B. 100"></label>
-            <label>Stop-Loss <input type="number" step="any" name="stop" placeholder="z.B. 92"></label>
-            <label>Kursziel <input type="number" step="any" name="target" placeholder="z.B. 120"></label>
-            <label>Gebühren je Order (<span class="baseCcy">CHF</span>) <input type="number" step="any" name="fees" value="9"></label>
-            <label>Kontraktgrösse / Multiplikator <input type="number" step="any" name="mult" value="1" title="Aktien/ETF/Krypto: 1, Optionen meist 100, Optionsscheine: 1 / Bezugsverhältnis"></label>
-            <label>Max. Positionsanteil am Konto (%) <input type="number" step="any" name="maxPct" value="20"></label>
-            <label class="check"><input type="checkbox" name="fraction"> Bruchteile erlaubt (Krypto)</label>
-          </form>
-        </div>
-        <div class="card">
-          <h2>Ergebnis</h2>
-          <div id="calcOut" class="calc-out"><p class="muted">Gib Einstiegskurs und Stop-Loss ein.</p></div>
-        </div>
-      </div>
-      <div class="card">
-        <h3>Faustregeln</h3>
-        <ul class="tips">
-          <li><b>1–2 %-Regel:</b> Pro Trade nie mehr als 1–2 % des Kontos riskieren. Dann übersteht man auch eine Serie von Verlusten.</li>
-          <li><b>Chance-Risiko-Verhältnis (CRV):</b> Mindestens 2:1 anstreben. Bei einem CRV von 2 reicht schon eine Trefferquote von 34 %, um die Gewinnschwelle zu erreichen.</li>
-          <li><b>Stop zuerst:</b> Den Stop-Loss technisch begründet setzen (unter Unterstützung, Vielfaches der Volatilität). Erst danach die Positionsgrösse ableiten.</li>
-          <li><b>Derivate:</b> Bei Hebelprodukten zählt das Risiko bis zum Stop, nicht der eingesetzte Betrag. Multiplikator bzw. Bezugsverhältnis korrekt erfassen.</li>
-        </ul>
-      </div>
-    </section>
-
-    <!-- ============ JOURNAL ============ -->
-    <section id="tab-journal" class="panel">
-      <div class="kpis" id="jKpis"></div>
-      <div class="card">
-        <div class="card-head">
-          <h2>Handelsjournal</h2>
-          <button class="btn btn-primary" type="button" id="btnAddTrade">+ Trade erfassen</button>
-        </div>
-        <div class="table-wrap">
-          <table class="table" id="tblJournal">
-            <thead><tr><th>Datum</th><th>Titel</th><th>Richtung</th><th class="num">Einstieg</th><th class="num">Ausstieg</th><th class="num">Menge</th><th class="num">G/V</th><th class="num">R</th><th>Setup / Begründung</th><th></th></tr></thead>
-            <tbody></tbody>
-          </table>
-        </div>
-        <p class="empty hidden" id="emptyJournal">Noch keine Trades im Journal.</p>
-      </div>
-    </section>
-
-    <!-- ============ DATEN ============ -->
-    <section id="tab-daten" class="panel">
-      <div class="grid-2">
-        <div class="card">
-          <h2>Einstellungen</h2>
-          <form id="formSettings" class="form-grid one">
-            <label>Basiswährung für Gesamtübersicht
-              <select name="baseCcy"><option>CHF</option><option>EUR</option><option>USD</option></select>
-            </label>
-            <label>Twelve Data API-Key (Aktien &amp; ETFs)
-              <input name="twelveKey" type="password" autocomplete="off" placeholder="kostenlos auf twelvedata.com">
-            </label>
-            <p class="muted small">Krypto-Kurse (CoinGecko) und Wechselkurse (EZB via Frankfurter) funktionieren ohne Key. Für Aktien und ETFs ist ein kostenloser Key von <a href="https://twelvedata.com/pricing" target="_blank" rel="noopener">twelvedata.com</a> nötig (800 Abfragen/Tag, 8 pro Minute). Der Key bleibt nur in diesem Browser gespeichert.</p>
-            <label>Automatische Aktualisierung
-              <select name="autoRefresh"><option value="0">aus</option><option value="5">alle 5 Min.</option><option value="15">alle 15 Min.</option><option value="60">stündlich</option></select>
-            </label>
-            <fieldset>
-              <legend>Manuelle Wechselkurse (Rückfall, falls Abruf scheitert)</legend>
-              <div id="fxManual" class="form-grid"></div>
-            </fieldset>
-            <button class="btn btn-primary" type="submit">Speichern</button>
-          </form>
-        </div>
-        <div class="card">
-          <h2>Daten</h2>
-          <p class="muted">Alle Daten werden nur lokal in diesem Browser gespeichert (localStorage). Lege regelmässig eine Sicherung an.</p>
-          <div class="btn-col">
-            <button class="btn" type="button" id="btnExportJson">⤓ Sicherung exportieren (JSON)</button>
-            <label class="btn file-btn">⤒ Sicherung importieren (JSON)<input type="file" id="fileImport" accept=".json,application/json" hidden></label>
-            <button class="btn" type="button" id="btnExportCsv">⤓ Transaktionen als CSV (Excel)</button>
-            <button class="btn" type="button" id="btnExportJournalCsv">⤓ Journal als CSV (Excel)</button>
-            <button class="btn btn-danger" type="button" id="btnReset">Alle Daten löschen</button>
-          </div>
-          <h3 class="mt">Aktuelle Wechselkurse</h3>
-          <table class="table compact" id="tblFx"><tbody></tbody></table>
-        </div>
-      </div>
-    </section>
-  </main>
-
-  <footer class="footer">
-    <p>EXChange · Daten nur lokal im Browser · Kurse: Twelve Data, CoinGecko, EZB/Frankfurter (teils verzögert) · Keine Anlageberatung</p>
-  </footer>
-
-  <!-- ============ DIALOGE ============ -->
-  <dialog id="dlgTx">
-    <form method="dialog" id="formTx" class="form-grid">
-      <h2 class="span-2">Transaktion erfassen</h2>
-      <label>Typ <select name="type"><option value="buy">Kauf</option><option value="sell">Verkauf</option></select></label>
-      <label>Datum <input type="date" name="date" required></label>
-      <label>Anlageklasse
-        <select name="assetClass"><option value="stock">Aktie</option><option value="etf">ETF / Fonds</option><option value="crypto">Krypto</option><option value="derivative">Derivat</option></select>
-      </label>
-      <label>Symbol <input name="symbol" required placeholder="AAPL, NESN, BTC …"></label>
-      <label>Name <input name="name" placeholder="optional, z.B. Nestlé"></label>
-      <label>Börse <input name="exchange" placeholder="optional, z.B. SIX, XETR"></label>
-      <label>Währung <select name="currency" class="ccySelect"></select></label>
-      <label>Menge <input type="number" step="any" min="0" name="qty" required></label>
-      <label>Kurs je Einheit <input type="number" step="any" min="0" name="price" required></label>
-      <label>Gebühren / Courtage / Stempel <input type="number" step="any" min="0" name="fees" value="0"></label>
-      <label class="span-2">Notiz <input name="note" placeholder="optional"></label>
-      <p class="span-2 form-error" id="txError"></p>
-      <div class="span-2 dlg-actions">
-        <button class="btn" value="cancel" formnovalidate>Abbrechen</button>
-        <button class="btn btn-primary" value="ok">Speichern</button>
-      </div>
-    </form>
-  </dialog>
-
-  <dialog id="dlgWatch">
-    <form method="dialog" id="formWatch" class="form-grid">
-      <h2 class="span-2">Titel beobachten</h2>
-      <label>Anlageklasse
-        <select name="assetClass"><option value="stock">Aktie</option><option value="etf">ETF / Fonds</option><option value="crypto">Krypto</option><option value="derivative">Derivat</option></select>
-      </label>
-      <label>Symbol <input name="symbol" required></label>
-      <label>Börse <input name="exchange" placeholder="optional"></label>
-      <label>Währung <select name="currency" class="ccySelect"></select></label>
-      <label>Alarm wenn Kurs ≤ <input type="number" step="any" name="alertBelow" placeholder="z.B. Kauflimite"></label>
-      <label>Alarm wenn Kurs ≥ <input type="number" step="any" name="alertAbove" placeholder="z.B. Verkaufsziel"></label>
-      <div class="span-2 dlg-actions">
-        <button class="btn" value="cancel" formnovalidate>Abbrechen</button>
-        <button class="btn btn-primary" value="ok">Speichern</button>
-      </div>
-    </form>
-  </dialog>
-
-  <dialog id="dlgPrice">
-    <form method="dialog" id="formPrice" class="form-grid one">
-      <h2>Kurs manuell setzen</h2>
-      <p class="muted small" id="priceFor"></p>
-      <label>Aktueller Kurs <input type="number" step="any" min="0" name="price" required></label>
-      <p class="muted small">Wird verwendet, wenn kein Live-Kurs verfügbar ist (z.B. Derivate, nicht abgedeckte Börsen).</p>
-      <div class="dlg-actions">
-        <button class="btn" value="cancel" formnovalidate>Abbrechen</button>
-        <button class="btn btn-primary" value="ok">Speichern</button>
-      </div>
-    </form>
-  </dialog>
-
-  <dialog id="dlgTrade">
-    <form method="dialog" id="formTrade" class="form-grid">
-      <h2 class="span-2">Trade im Journal erfassen</h2>
-      <label>Datum Einstieg <input type="date" name="date" required></label>
-      <label>Datum Ausstieg <input type="date" name="exitDate"></label>
-      <label>Symbol <input name="symbol" required></label>
-      <label>Richtung <select name="direction"><option value="long">Long</option><option value="short">Short</option></select></label>
-      <label>Währung <select name="currency" class="ccySelect"></select></label>
-      <label>Menge <input type="number" step="any" min="0" name="qty" required></label>
-      <label>Einstiegskurs <input type="number" step="any" name="entry" required></label>
-      <label>Ausstiegskurs <input type="number" step="any" name="exit" placeholder="leer = offen"></label>
-      <label>Initialer Stop-Loss <input type="number" step="any" name="stop"></label>
-      <label>Gebühren total <input type="number" step="any" name="fees" value="0"></label>
-      <label>Setup <select name="setup">
-        <option>Trendfolge</option><option>Ausbruch</option><option>Rücksetzer / Pullback</option><option>Umkehr</option><option>Fundamental / News</option><option>Langfrist-Investment</option><option>Sonstiges</option>
-      </select></label>
-      <label>Emotion beim Einstieg <select name="emotion">
-        <option>ruhig / nach Plan</option><option>unsicher</option><option>FOMO</option><option>Revanche</option><option>gierig</option>
-      </select></label>
-      <label class="span-2">Begründung / Lessons learned <textarea name="reason" rows="3"></textarea></label>
-      <div class="span-2 dlg-actions">
-        <button class="btn" value="cancel" formnovalidate>Abbrechen</button>
-        <button class="btn btn-primary" value="ok">Speichern</button>
-      </div>
-    </form>
-  </dialog>
-
-  <dialog id="dlgTerm">
-    <form method="dialog">
-      <h2 id="termTitle"></h2>
-      <p id="termText"></p>
-      <p class="muted small" id="termExample"></p>
-      <div class="dlg-actions"><button class="btn btn-primary" value="ok">Verstanden</button></div>
-    </form>
-  </dialog>
-
-  <dialog id="dlgLexikon" class="wide">
-    <form method="dialog">
-      <div class="card-head"><h2>📖 Börsen-Lexikon</h2><button class="btn" value="ok">Schliessen</button></div>
-      <input type="search" id="lexSearch" class="full" placeholder="Begriff suchen …">
-      <dl id="lexList" class="lexikon"></dl>
-    </form>
-  </dialog>
-
-  <dialog id="dlgTariff" class="wide">
-    <form method="dialog" id="formTariff">
-      <h2>⚙ Gebührentarif (Vorbild Swissquote)</h2>
-      <p class="muted small">Nachgebildet nach dem öffentlichen Swissquote-Tarif, ohne Gewähr. Tarife ändern sich, darum die aktuellen Werte auf swissquote.com prüfen und hier anpassen.</p>
-      <h3>Courtage je Auftrag (nach Auftragswert in CHF)</h3>
-      <table class="table compact" id="tblTiers"><thead><tr><th>Auftragswert bis CHF</th><th>Courtage CHF</th></tr></thead><tbody></tbody></table>
-      <div class="form-grid mt">
-        <label>Stempelabgabe CH-Titel (%) <input type="number" step="any" name="stampCH"></label>
-        <label>Stempelabgabe ausländische Titel (%) <input type="number" step="any" name="stampForeign"></label>
-        <label>Börsengebühr SIX (% vom Auftragswert) <input type="number" step="any" name="exchCH"></label>
-        <label>US-Gebühr beim Verkauf, SEC-Fee (%) <input type="number" step="any" name="secSell"></label>
-        <label>Währungswechsel-Aufschlag (%) <input type="number" step="any" name="fxPct"></label>
-        <label>Krypto-Gebühr (% vom Betrag) <input type="number" step="any" name="cryptoPct"></label>
-      </div>
-      <div class="dlg-actions">
-        <button class="btn" type="button" id="btnTariffDefault">Standard wiederherstellen</button>
-        <button class="btn" value="cancel" formnovalidate>Abbrechen</button>
-        <button class="btn btn-primary" value="ok">Speichern</button>
-      </div>
-    </form>
-  </dialog>
-
-  <div id="tourBox" class="tour hidden" role="dialog" aria-live="polite">
-    <div class="tour-step muted small" id="tourStep"></div>
-    <h3 id="tourTitle"></h3>
-    <p id="tourText"></p>
-    <div class="dlg-actions">
-      <button class="btn" type="button" id="tourSkip">Überspringen</button>
-      <button class="btn" type="button" id="tourPrev">Zurück</button>
-      <button class="btn btn-primary" type="button" id="tourNext">Weiter</button>
+    </div>
+    <div class="hud-mid">
+      <div class="hud-title"><span id="hudName"></span><span id="hudNext" class="muted"></span></div>
+      <canvas id="profile" height="70"></canvas>
+    </div>
+    <div class="hud-right">
+      <div><small>Strecke</small><b id="hKm">0</b></div>
+      <div><small>Höhe</small><b id="hAlt">–</b></div>
+      <div><small>Steigung</small><b id="hGrade">–</b></div>
+      <div><small>Kehren</small><b id="hPins">0</b></div>
+      <div><small>Ankunft</small><b id="hEta">–</b></div>
     </div>
   </div>
 
-  <div id="toasts" aria-live="polite"></div>
+  <div id="loading" class="loading"><div class="spinner"></div><p>Pässe werden geladen …</p></div>
 
-  <script src="js/store.js"></script>
-  <script src="js/indicators.js"></script>
-  <script src="js/api.js"></script>
-  <script src="js/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/cesium@1.148.1/Build/Cesium/Cesium.js"></script>
+  <script src="js/metrics.js"></script>
+  <script src="js/passinfo.js"></script>
   <script src="js/app.js"></script>
-  <script src="js/sim-data.js"></script>
-  <script src="js/sim.js"></script>
 </body>
 </html>

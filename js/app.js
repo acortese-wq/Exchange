@@ -1,712 +1,997 @@
-/* EXChange – Oberfläche und Ablauf */
+/* Passfahrt – Motorradmekka Graubünden in 3D
+   Urheber: Alessandro Cortese
+   Geodaten © swisstopo (swissALTI3D, SWISSIMAGE, swissTLM3D, swissBUILDINGS3D) */
 (function () {
-  'use strict';
+  "use strict";
+  const C = window.Cesium;
+  const M = window.PFMetrics;
+  const INFO = window.PFInfo;
+  const $ = (id) => document.getElementById(id);
+  const fmt = (x, d = 0) => Number(x).toLocaleString("de-CH", { minimumFractionDigits: d, maximumFractionDigits: d });
+  const fmtTime = (sec) => {
+    const m = Math.round(sec / 60);
+    return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}` : `${m} Min.`;
+  };
+  const BADGE = {
+    moto: { label: "🏍 Kurvenparadies", color: "#ff6b1a" },
+    cabrio: { label: "🚗 Cabrio-Genuss", color: "#4aa8ff" },
+    panorama: { label: "🏞 Panorama", color: "#3fcf8e" },
+  };
+  const VEH = {
+    moto: { cruise: 80 / 3.6, aLat: 3.0, eye: 1.45, chase: [9, 3.2], label: "Töff" },
+    cabrio: { cruise: 80 / 3.6, aLat: 2.4, eye: 1.15, chase: [14, 4.5], label: "Cabrio" },
+  };
 
-  const S = Store.state;
-  const $ = (sel, root = document) => root.querySelector(sel);
-  const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+  const state = {
+    routes: [], byId: {}, viewer: null, offset: null,
+    filter: { badge: "", region: "" }, sort: "default",
+    active: null, // { route(obj), m, prof, pos[], s, v, playing }
+    cam: "chase", vehicle: "moto", drive: "auto", timeScale: 5,
+    keys: {}, look: { yaw: 0, pitch: 0 }, camPos: null,
+    plan: [], // [{id, rev}]
+    overview: [], tiles: {},
+  };
 
-  const CLASS_LABEL = { stock: 'Aktie', etf: 'ETF / Fonds', crypto: 'Krypto', derivative: 'Derivat' };
-  const quotes = {};          // posKey → Kursobjekt oder { error }
-  let fx = Api.cachedFx() || { base: S.settings.baseCcy, rates: { [S.settings.baseCcy]: 1 } };
-  let lastAnalysis = null;
-  let refreshTimer = null;
-  let refreshing = false;
-
-  /* ---------- Formatierung ---------- */
-  const nf = (dec) => new Intl.NumberFormat('de-CH', { minimumFractionDigits: dec, maximumFractionDigits: dec });
-  function num(v, dec) {
-    if (v == null || !isFinite(v)) return '–';
-    if (dec == null) {
-      const a = Math.abs(v);
-      dec = a >= 1000 ? 2 : a >= 1 ? 2 : a >= 0.01 ? 4 : 6;
+  // =====================================================================
+  //  Daten
+  // =====================================================================
+  async function loadData() {
+    const res = await fetch("data/routes.json");
+    const data = await res.json();
+    for (const r of data.routes) {
+      const info = INFO.passes[r.id] || { region: "GR", pass: r.name, height: r.maxH, winter: "–", notes: [] };
+      r.info = info;
+      r.region = info.region;
+      r.m = M.analyze(r.coords);
+      r.time = { moto: M.speedProfile(r.coords, r.m, VEH.moto).total, cabrio: M.speedProfile(r.coords, r.m, VEH.cabrio).total };
+      state.routes.push(r);
+      state.byId[r.id] = r;
     }
-    return nf(dec).format(v);
-  }
-  const qtyFmt = v => (v == null ? '–' : new Intl.NumberFormat('de-CH', { maximumFractionDigits: 8 }).format(v));
-  const money = (v, ccy, dec = 2) => (v == null || !isFinite(v) ? '–' : `${num(v, dec)} ${ccy}`);
-  const signed = (v, ccy, dec = 2) => (v == null || !isFinite(v) ? '–' : `${v > 0 ? '+' : ''}${num(v, dec)}${ccy ? ' ' + ccy : ''}`);
-  const pct = v => (v == null || !isFinite(v) ? '–' : `${v > 0 ? '+' : ''}${nf(2).format(v)} %`);
-  const cls = v => (v == null || !isFinite(v) || v === 0 ? '' : v > 0 ? 'up' : 'down');
-  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const base = () => S.settings.baseCcy;
-  const today = () => new Date().toISOString().slice(0, 10);
-
-  function toast(msg, type = '') {
-    const el = document.createElement('div');
-    el.className = 'toast ' + type;
-    el.textContent = msg;
-    $('#toasts').appendChild(el);
-    setTimeout(() => el.remove(), type === 'alert' ? 12000 : 4500);
   }
 
-  /* ---------- Grundaufbau ---------- */
-  function fillCcySelects() {
-    const opts = Store.CURRENCIES.map(c => `<option>${c}</option>`).join('');
-    $$('.ccySelect, #sigCcy, #calcCcy').forEach(s => { const v = s.value; s.innerHTML = opts; if (v) s.value = v; });
-    $('#sigCcy').value = 'USD';
-    $$('.baseCcy').forEach(e => { e.textContent = base(); });
-  }
-
-  function initTabs() {
-    $$('.tab').forEach(t => t.addEventListener('click', () => showTab(t.dataset.tab)));
-  }
-  function showTab(name) {
-    $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
-    $$('.panel').forEach(p => p.classList.toggle('active', p.id === 'tab-' + name));
-    if (name === 'signale' && lastAnalysis) drawCharts();
-    if (name === 'daten') renderFxTable();
-  }
-
-  /* ================= PORTFOLIO ================= */
-  function positions() { return Store.computePositions(S.transactions); }
-
-  function renderPortfolio() {
-    const all = positions();
-    const open = all.filter(p => p.qty > 0);
-    const tbody = $('#tblPositions tbody');
-    let totVal = 0, totCost = 0, totUnreal = 0, totDay = 0, totReal = 0, missing = 0;
-    const byClass = {}, byCcy = {};
-
-    tbody.innerHTML = open.map(p => {
-      const q = quotes[p.key];
-      const price = q && !q.error ? q.price : (q && q.price) || null;
-      const value = price != null ? price * p.qty : null;
-      const valueBase = Api.toBase(value, p.currency, fx);
-      const unreal = value != null ? value - p.cost : null;
-      const unrealPct = unreal != null && p.cost > 0 ? (unreal / p.cost) * 100 : null;
-      const chg = q && q.changePct != null && isFinite(q.changePct) ? q.changePct : null;
-      if (valueBase != null) {
-        totVal += valueBase;
-        totCost += Api.toBase(p.cost, p.currency, fx);
-        totUnreal += Api.toBase(unreal, p.currency, fx);
-        if (chg != null) totDay += valueBase - valueBase / (1 + chg / 100);
-        byClass[p.assetClass] = (byClass[p.assetClass] || 0) + valueBase;
-        byCcy[p.currency] = (byCcy[p.currency] || 0) + valueBase;
-      } else missing++;
-
-      let badge = '';
-      if (!q) badge = '<span class="badge">…</span>';
-      else if (q.source === 'manuell') badge = `<span class="badge manual" title="${esc(q.error || '')}">manuell</span>`;
-      else if (q.source === 'cache') badge = `<span class="badge manual" title="${esc(q.error)}">Cache</span>`;
-      else if (q.error) badge = `<span class="badge err" title="${esc(q.error)}">kein Kurs</span>`;
-      if (q && q.warn) badge += ` <span class="badge err" title="${esc(q.warn)}">Whg?</span>`;
-
-      return `<tr>
-        <td><span class="sym">${esc(p.symbol)}</span> ${badge}<span class="sub">${esc(p.name || '')}${p.exchange ? ' · ' + esc(p.exchange) : ''}${q && q.error && q.source !== 'manuell' ? ' · ' + esc(q.error) : ''}</span></td>
-        <td>${CLASS_LABEL[p.assetClass]}</td>
-        <td class="num">${qtyFmt(p.qty)}</td>
-        <td class="num">${num(p.avg)}</td>
-        <td class="num">${num(price)}</td>
-        <td class="num ${cls(chg)}">${pct(chg)}</td>
-        <td class="num">${money(value, p.currency)}</td>
-        <td class="num">${num(valueBase, 2)}</td>
-        <td class="num ${cls(unreal)}">${signed(unreal, p.currency)}</td>
-        <td class="num ${cls(unrealPct)}">${pct(unrealPct)}</td>
-        <td><div class="row-actions">
-          <button class="icon-btn" data-act="buy" data-key="${esc(p.key)}" title="Nachkaufen">＋</button>
-          <button class="icon-btn" data-act="sell" data-key="${esc(p.key)}" title="Verkaufen">−</button>
-          <button class="icon-btn" data-act="price" data-key="${esc(p.key)}" title="Kurs manuell setzen">✎</button>
-          ${p.assetClass !== 'derivative' ? `<button class="icon-btn" data-act="analyze" data-key="${esc(p.key)}" title="Signale anzeigen">📈</button>` : ''}
-        </div></td>
-      </tr>`;
-    }).join('');
-
-    for (const p of all) {
-      const r = Api.toBase(p.realized, p.currency, fx);
-      if (r != null) totReal += r;
-    }
-
-    $('#emptyPositions').classList.toggle('hidden', open.length > 0);
-    const B = base();
-    $('#kpiValue').innerHTML = money(totVal, B) + (missing ? `<span class="kpi-sub">${missing} Position(en) ohne Kurs/Wechselkurs</span>` : '');
-    $('#kpiCost').textContent = money(totCost, B);
-    $('#kpiUnreal').innerHTML = `<span class="${cls(totUnreal)}">${signed(totUnreal, B)}</span><span class="kpi-sub">${totCost > 0 ? pct((totUnreal / totCost) * 100) : ''}</span>`;
-    $('#kpiReal').innerHTML = `<span class="${cls(totReal)}">${signed(totReal, B)}</span>`;
-    $('#kpiDay').innerHTML = `<span class="${cls(totDay)}">${signed(totDay, B)}</span><span class="kpi-sub">${totVal > 0 ? pct((totDay / (totVal - totDay)) * 100) : ''}</span>`;
-
-    renderBars('#allocClass', byClass, totVal, k => CLASS_LABEL[k]);
-    renderBars('#allocCcy', byCcy, totVal, k => k);
-    renderTx();
-    renderWatch();
-    renderApiHint(open);
-    fillSignalPick();
-  }
-
-  function renderBars(sel, obj, total, label) {
-    const entries = Object.entries(obj).sort((a, b) => b[1] - a[1]);
-    $(sel).innerHTML = entries.length ? entries.map(([k, v]) => {
-      const p = total > 0 ? (v / total) * 100 : 0;
-      return `<div class="bar-row"><span>${esc(label(k))}</span><div class="bar-track"><div class="bar-fill" style="width:${p.toFixed(1)}%"></div></div><span class="bar-val">${nf(1).format(p)} % · ${num(v, 0)}</span></div>`;
-    }).join('') : '<p class="muted small">Keine Daten.</p>';
-  }
-
-  function renderApiHint(open) {
-    const needsKey = !S.settings.twelveKey && (open.some(p => p.assetClass === 'stock' || p.assetClass === 'etf') || S.watchlist.some(w => w.assetClass === 'stock' || w.assetClass === 'etf'));
-    const el = $('#apiHint');
-    el.classList.toggle('hidden', !needsKey);
-    el.innerHTML = needsKey ? 'Für Live-Kurse von Aktien und ETFs bitte unter <a href="#" data-goto="daten">Einstellungen</a> einen kostenlosen Twelve-Data-API-Key hinterlegen. Bis dahin kannst du Kurse manuell setzen (✎).' : '';
-  }
-
-  function renderTx() {
-    const rows = [...S.transactions].sort((a, b) => b.date.localeCompare(a.date));
-    $('#txCount').textContent = `(${rows.length})`;
-    $('#tblTx tbody').innerHTML = rows.map(t => {
-      const total = t.type === 'buy' ? t.qty * t.price + (+t.fees || 0) : t.qty * t.price - (+t.fees || 0);
-      return `<tr>
-        <td>${esc(t.date)}</td>
-        <td><span class="badge ${t.type}">${t.type === 'buy' ? 'Kauf' : 'Verkauf'}</span></td>
-        <td><span class="sym">${esc(t.symbol)}</span> <span class="muted small">${CLASS_LABEL[t.assetClass]}${t.exchange ? ' · ' + esc(t.exchange) : ''}</span></td>
-        <td class="num">${qtyFmt(t.qty)}</td>
-        <td class="num">${money(+t.price, t.currency, null)}</td>
-        <td class="num">${num(+t.fees || 0, 2)}</td>
-        <td class="num">${money(total, t.currency)}</td>
-        <td class="wrap muted small">${esc(t.note || '')}</td>
-        <td><button class="icon-btn" data-del-tx="${t.id}" title="Löschen">🗑</button></td>
-      </tr>`;
-    }).join('');
-  }
-
-  function renderWatch() {
-    $('#emptyWatch').classList.toggle('hidden', S.watchlist.length > 0);
-    $('#tblWatch tbody').innerHTML = S.watchlist.map(w => {
-      const q = quotes[Store.posKey(w)];
-      const price = q ? q.price : null;
-      const near = (lvl) => price != null && lvl != null && lvl !== '' ? Math.abs(price / lvl - 1) < 0.02 : false;
-      return `<tr>
-        <td><span class="sym">${esc(w.symbol)}</span> <span class="muted small">${CLASS_LABEL[w.assetClass]} · ${w.currency}</span>${q && q.error && price == null ? `<span class="sub">${esc(q.error)}</span>` : ''}</td>
-        <td class="num">${num(price)}</td>
-        <td class="num ${cls(q && q.changePct)}">${pct(q && q.changePct)}</td>
-        <td class="num ${near(w.alertBelow) ? 'up' : ''}">${w.alertBelow !== '' && w.alertBelow != null ? num(+w.alertBelow) : '–'}</td>
-        <td class="num ${near(w.alertAbove) ? 'down' : ''}">${w.alertAbove !== '' && w.alertAbove != null ? num(+w.alertAbove) : '–'}</td>
-        <td><div class="row-actions">
-          ${w.assetClass !== 'derivative' ? `<button class="icon-btn" data-watch-analyze="${w.id}" title="Signale">📈</button>` : ''}
-          <button class="icon-btn" data-watch-edit="${w.id}" title="Bearbeiten">✎</button>
-          <button class="icon-btn" data-watch-del="${w.id}" title="Entfernen">🗑</button>
-        </div></td>
-      </tr>`;
-    }).join('');
-  }
-
-  /* ---------- Kurse aktualisieren ---------- */
-  async function refreshAll(force = true) {
-    if (refreshing) return;
-    refreshing = true;
-    const btn = $('#btnRefresh');
-    btn.disabled = true; btn.textContent = '⟳ Lade …';
-    try {
-      fx = await Api.getFx(force);
-      const items = [...positions().filter(p => p.qty > 0), ...S.watchlist];
-      const seen = new Set();
-      for (const it of items) {
-        const k = Store.posKey(it);
-        if (seen.has(k)) continue;
-        seen.add(k);
-        try { quotes[k] = await Api.getQuote(it, force); }
-        catch (e) { quotes[k] = { error: e.message }; }
-        renderPortfolio();
+  /* Route (oder Tour aus mehreren Teilen) zu einem fahrbaren Objekt zusammensetzen */
+  function makeDrive(parts) {
+    const coords = [], s = [], curv = [], h = [], hairpins = [], curves = [], wps = [], jumps = [];
+    let off = 0;
+    parts.forEach(({ id, rev }, pi) => {
+      const r = state.byId[id];
+      let c = r.coords, m = r.m;
+      if (rev) {
+        c = r.coords.slice().reverse();
+        m = M.analyze(c);
       }
-      checkAlerts();
-      const t = new Date().toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' });
-      $('#lastUpdate').textContent = `Stand ${t}` + (fx.source !== 'EZB' ? ` · Wechselkurse: ${fx.source}` : '');
-    } finally {
-      refreshing = false;
-      btn.disabled = false; btn.textContent = '⟳ Kurse aktualisieren';
-      renderPortfolio();
+      const base = coords.length;
+      const sOff = off;
+      if (pi > 0) jumps.push({ s: sOff, from: coords[coords.length - 1], to: c[0] });
+      for (let i = 0; i < c.length; i++) {
+        coords.push(c[i]);
+        s.push(sOff + m.s[i]);
+        curv.push(m.curv[i]);
+        h.push(m.h[i]);
+      }
+      m.hairpinList.forEach((x) => hairpins.push({ ...x, i0: x.i0 + base, i1: x.i1 + base, apex: x.apex + base, s: sOff + m.s[x.apex] }));
+      m.curveList.forEach((x) => curves.push({ ...x, i0: x.i0 + base, i1: x.i1 + base, s0: sOff + m.s[x.i0], s1: sOff + m.s[x.i1] }));
+      const L = m.s[m.s.length - 1];
+      (rev ? r.waypoints.slice().reverse() : r.waypoints).forEach((w) => {
+        const sk = (rev ? L - w.km * 1000 : w.km * 1000) + sOff;
+        if (!wps.length || Math.abs(wps[wps.length - 1].s - sk) > 300 || wps[wps.length - 1].name !== w.name) wps.push({ name: w.name, s: sk, h: w.h });
+      });
+      off = sOff + L;
+    });
+    const mm = { s: Float64Array.from(s), curv: Float64Array.from(curv), h: Float64Array.from(h), hairpinList: hairpins, curveList: curves };
+    const name = parts.length === 1 ? state.byId[parts[0].id].name : "Meine Tour";
+    return { name, parts, coords, m: mm, wps, jumps, length: off };
+  }
+
+  // =====================================================================
+  //  Cesium
+  // =====================================================================
+  function initViewer() {
+    const swissimage = new C.UrlTemplateImageryProvider({
+      url: "https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.swissimage/default/current/3857/{z}/{x}/{y}.jpeg",
+      tilingScheme: new C.WebMercatorTilingScheme(),
+      rectangle: C.Rectangle.fromDegrees(5.2, 45.4, 11.2, 48.2),
+      maximumLevel: 19,
+      credit: new C.Credit("SWISSIMAGE © swisstopo"),
+    });
+    const eox = new C.UrlTemplateImageryProvider({
+      url: "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2023_3857/default/g/{z}/{y}/{x}.jpg",
+      tilingScheme: new C.WebMercatorTilingScheme(),
+      maximumLevel: 14,
+      credit: new C.Credit("Sentinel-2 cloudless – s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2023)"),
+    });
+    state.terrainPromise = C.CesiumTerrainProvider.fromUrl("https://3d.geo.admin.ch/ch.swisstopo.terrain.3d/v1", {
+      requestVertexNormals: true,
+      credit: new C.Credit("swissALTI3D © swisstopo"),
+    });
+    const viewer = new C.Viewer("viewer", {
+      baseLayer: new C.ImageryLayer(eox),
+      terrain: new C.Terrain(state.terrainPromise),
+      animation: false, timeline: false, baseLayerPicker: false, geocoder: false, homeButton: false,
+      sceneModePicker: false, navigationHelpButton: false, fullscreenButton: false, infoBox: false,
+      selectionIndicator: false, shouldAnimate: false, msaaSamples: 4,
+    });
+    viewer.imageryLayers.addImageryProvider(swissimage);
+    const scene = viewer.scene;
+    scene.globe.enableLighting = true;
+    scene.globe.depthTestAgainstTerrain = false;
+    scene.globe.maximumScreenSpaceError = 1.6;
+    scene.globe.tileCacheSize = 400;
+    scene.fog.density = 0.00012;
+    viewer.clock.currentTime = C.JulianDate.fromIso8601("2026-07-15T09:30:00Z");
+    viewer.clock.shouldAnimate = false;
+    scene.screenSpaceCameraController.minimumZoomDistance = 2;
+    state.viewer = viewer;
+
+    // 3D-Gebäude und Bäume (swisstopo)
+    C.Cesium3DTileset.fromUrl("https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/v1/tileset.json", { maximumScreenSpaceError: 8 })
+      .then((t) => { state.tiles.buildings = t; t.show = $("lyrBuildings").checked; scene.primitives.add(t); })
+      .catch((e) => console.warn("Gebäude nicht verfügbar", e));
+    $("lyrTrees").addEventListener("change", (e) => {
+      if (state.tiles.trees) { state.tiles.trees.show = e.target.checked; return; }
+      if (!e.target.checked) return;
+      C.Cesium3DTileset.fromUrl("https://3d.geo.admin.ch/ch.swisstopo.vegetation.3d/v1/tileset.json", { maximumScreenSpaceError: 8 })
+        .then((t) => { state.tiles.trees = t; t.show = $("lyrTrees").checked; scene.primitives.add(t); })
+        .catch(() => toast("Baumlayer konnte nicht geladen werden."));
+    });
+    $("lyrBuildings").addEventListener("change", (e) => { if (state.tiles.buildings) state.tiles.buildings.show = e.target.checked; });
+    $("lyrLine").addEventListener("change", (e) => {
+      if (state.routeLine) state.routeLine.show = e.target.checked;
+    });
+
+    // Klick auf Route in der Übersicht
+    const handler = new C.ScreenSpaceEventHandler(scene.canvas);
+    handler.setInputAction((ev) => {
+      if (state.active) return;
+      const p = scene.pick(ev.position);
+      const id = p && p.id && p.id.properties && p.id.properties.routeId && p.id.properties.routeId.getValue();
+      if (id) showDetail(id, true);
+    }, C.ScreenSpaceEventType.LEFT_CLICK);
+    handler.setInputAction((ev) => {
+      if (state.active) return;
+      const p = scene.pick(ev.endPosition);
+      scene.canvas.style.cursor = p && p.id && p.id.properties && p.id.properties.routeId ? "pointer" : "";
+    }, C.ScreenSpaceEventType.MOUSE_MOVE);
+
+    scene.preRender.addEventListener(tick);
+    return viewer;
+  }
+
+  /* Offset Orthometrische Höhe (m ü. M.) → Ellipsoidhöhe des Geländemodells */
+  async function computeOffset() {
+    const pts = [];
+    state.routes.forEach((r) => {
+      for (let k = 1; k <= 3; k++) {
+        const c = r.coords[Math.floor((r.coords.length * k) / 4)];
+        pts.push({ c, carto: C.Cartographic.fromDegrees(c[0], c[1]) });
+      }
+    });
+    try {
+      const tp = await state.terrainPromise;
+      const sample = pts.slice(0, 30);
+      await C.sampleTerrainMostDetailed(tp, sample.map((p) => p.carto));
+      const diffs = sample.map((p) => p.carto.height - p.c[2]).filter((d) => isFinite(d) && Math.abs(d) < 120).sort((a, b) => a - b);
+      state.offset = diffs.length ? diffs[diffs.length >> 1] : 49.5;
+    } catch (e) {
+      console.warn("Höhenabgleich fehlgeschlagen, Standardwert", e);
+      state.offset = 49.5;
     }
   }
 
-  function checkAlerts() {
-    for (const w of S.watchlist) {
-      const q = quotes[Store.posKey(w)];
-      if (!q || q.price == null) continue;
-      const st = S.alertState[w.id] || {};
-      const fire = (kind, msg) => {
-        if (st[kind]) return;
-        st[kind] = true;
-        toast(msg, 'alert');
-        if ('Notification' in window && Notification.permission === 'granted') new Notification('EXChange Kursalarm', { body: msg });
-      };
-      const below = parseFloat(w.alertBelow), above = parseFloat(w.alertAbove);
-      if (isFinite(below)) { if (q.price <= below) fire('below', `🔔 ${w.symbol} bei ${num(q.price)} ${w.currency}: Kauflimite ${num(below)} erreicht`); else st.below = false; }
-      if (isFinite(above)) { if (q.price >= above) fire('above', `🔔 ${w.symbol} bei ${num(q.price)} ${w.currency}: Zielkurs ${num(above)} erreicht`); else st.above = false; }
-      S.alertState[w.id] = st;
-    }
-    Store.save();
+  // ---------- Übersicht «Motorradmekka» ----------
+  function primaryBadge(r) {
+    return r.m.badges[0] || "panorama";
+  }
+  function drawOverview() {
+    const ents = state.viewer.entities;
+    state.overview.forEach((e) => ents.remove(e));
+    state.overview = [];
+    visibleRoutes().forEach((r) => {
+      const col = C.Color.fromCssColorString(BADGE[primaryBadge(r)].color);
+      const flat = [];
+      const step = Math.max(1, Math.floor(r.coords.length / 400));
+      for (let i = 0; i < r.coords.length; i += step) flat.push(r.coords[i][0], r.coords[i][1]);
+      const last = r.coords[r.coords.length - 1];
+      flat.push(last[0], last[1]);
+      state.overview.push(ents.add({
+        polyline: { positions: C.Cartesian3.fromDegreesArray(flat), width: 5, clampToGround: true, material: col.withAlpha(0.9) },
+        properties: { routeId: r.id },
+      }));
+      const top = r.coords[r.m.summitIndex];
+      state.overview.push(ents.add({
+        position: C.Cartesian3.fromDegrees(top[0], top[1], (top[2] || 0) + state.offset + 30),
+        point: { pixelSize: 11, color: col, outlineColor: C.Color.WHITE, outlineWidth: 2, disableDepthTestDistance: Number.POSITIVE_INFINITY },
+        label: {
+          text: `${r.info.pass}\n${r.m.hairpins} Kehren · ${fmt(r.info.height)} m`,
+          font: "600 13px Inter, Segoe UI, sans-serif", fillColor: C.Color.WHITE, outlineColor: C.Color.fromCssColorString("#0e1622"),
+          outlineWidth: 4, style: C.LabelStyle.FILL_AND_OUTLINE, pixelOffset: new C.Cartesian2(0, -24),
+          disableDepthTestDistance: Number.POSITIVE_INFINITY, showBackground: false,
+          distanceDisplayCondition: new C.DistanceDisplayCondition(0, 600000),
+          translucencyByDistance: new C.NearFarScalar(150000, 1, 400000, 0.65),
+        },
+        properties: { routeId: r.id },
+      }));
+    });
+  }
+  function flyHome(instant) {
+    const rs = state.routes.filter((r) => r.region !== "TOUR");
+    let w = 180, s = 90, e = -180, n = -90;
+    rs.forEach((r) => r.coords.forEach((c) => { w = Math.min(w, c[0]); e = Math.max(e, c[0]); s = Math.min(s, c[1]); n = Math.max(n, c[1]); }));
+    const lon = (w + e) / 2 - (window.innerWidth > 900 ? 0.35 : 0), latC = (s + n) / 2;
+    const h = 175000, pitch = -55;
+    const back = h / Math.tan((-pitch * Math.PI) / 180) / 111000;
+    const opts = { destination: C.Cartesian3.fromDegrees(lon, latC - back, h), orientation: { heading: 0, pitch: C.Math.toRadians(pitch), roll: 0 } };
+    if (instant) state.viewer.camera.setView(opts);
+    else state.viewer.camera.flyTo({ ...opts, duration: 2 });
   }
 
-  function setupAutoRefresh() {
-    clearInterval(refreshTimer);
-    const min = parseInt(S.settings.autoRefresh, 10);
-    if (min > 0) refreshTimer = setInterval(() => { refreshAll(true); if (window.Sim) Sim.refresh(); }, min * 60000);
-  }
-
-  /* ---------- Transaktionen ---------- */
-  function openTx(prefill = {}) {
-    const f = $('#formTx');
-    f.reset();
-    $('#txError').textContent = '';
-    f.date.value = today();
-    f.currency.value = 'CHF';
-    for (const [k, v] of Object.entries(prefill)) if (f[k] && v != null) f[k].value = v;
-    $('#dlgTx').showModal();
-  }
-
-  $('#formTx').addEventListener('submit', e => {
-    if (e.submitter && e.submitter.value === 'cancel') return;
-    const f = e.target;
-    const t = {
-      id: Store.uid(), type: f.type.value, date: f.date.value, assetClass: f.assetClass.value,
-      symbol: f.symbol.value.trim().toUpperCase(), name: f.name.value.trim(), exchange: f.exchange.value.trim().toUpperCase(),
-      currency: f.currency.value, qty: parseFloat(f.qty.value), price: parseFloat(f.price.value),
-      fees: parseFloat(f.fees.value) || 0, note: f.note.value.trim()
+  // =====================================================================
+  //  Seitenleiste
+  // =====================================================================
+  function visibleRoutes() {
+    let rs = state.routes.filter((r) => (!state.filter.badge || r.m.badges.includes(state.filter.badge)) && (!state.filter.region || r.region === state.filter.region));
+    const by = {
+      default: (a, b) => score(b) - score(a),
+      hairpins: (a, b) => b.m.hairpins - a.m.hairpins,
+      curves: (a, b) => b.m.curvesPerKm - a.m.curvesPerKm,
+      height: (a, b) => b.info.height - a.info.height,
+      length: (a, b) => b.m.lengthKm - a.m.lengthKm,
     };
-    if (!(t.qty > 0) || !(t.price >= 0)) { e.preventDefault(); $('#txError').textContent = 'Menge und Kurs müssen positiv sein.'; return; }
-    if (t.type === 'sell') {
-      const pos = Store.computePositions(S.transactions.filter(x => x.date <= t.date)).find(p => p.key === Store.posKey(t));
-      const have = pos ? pos.qty : 0;
-      if (t.qty > have + 1e-9) {
-        e.preventDefault();
-        $('#txError').textContent = `Verkauf nicht möglich: Bestand per ${t.date} nur ${qtyFmt(have)} ${t.symbol}. Symbol, Börse, Währung und Klasse müssen mit dem Kauf übereinstimmen.`;
+    return rs.sort(by[state.sort]);
+  }
+  function score(r) {
+    return (r.region === "GR" ? 30 : r.region === "TOUR" ? 20 : 0) + r.m.hairpins * 1.2 + r.m.curvesPerKm * 6 + r.info.height / 200;
+  }
+  function badgeHtml(r) {
+    return r.m.badges.map((b) => `<span class="badge ${b}">${BADGE[b].label}</span>`).join("");
+  }
+  function renderRegions() {
+    const present = new Set(state.routes.map((r) => r.region));
+    const order = ["GR", "CH", "FL", "IT", "AT", "TOUR"];
+    $("regionFilter").innerHTML = `<button class="chip active" data-region="">Alle Regionen</button>` +
+      order.map((k) => `<button class="chip" data-region="${k}" ${present.has(k) ? "" : "disabled title='folgt'"}>${INFO.regions[k]}${present.has(k) ? "" : " (folgt)"}</button>`).join("");
+  }
+  function renderList() {
+    const rs = visibleRoutes();
+    $("routeList").innerHTML = rs.length ? rs.map((r) => {
+      const ratio = Math.min(1, r.m.curvesPerKm / 4);
+      return `<article class="card" data-id="${r.id}">
+        <span class="region">${INFO.regions[r.region] || r.region}</span>
+        <h3>${r.name} <span class="alt">${fmt(r.info.height)} m</span></h3>
+        <div class="ft">${r.from} → ${r.to}</div>
+        <div class="badges">${badgeHtml(r)}</div>
+        <div class="stats">
+          <div><b>${fmt(r.m.lengthKm, 1)}</b>km</div>
+          <div><b>${r.m.hairpins}</b>Kehren</div>
+          <div><b>${fmt(r.m.curvesPerKm, 1)}</b>Kurven/km</div>
+          <div><b>${fmt(r.m.climb)}</b>Hm ↑</div>
+        </div>
+        <div class="curvebar" title="Kurvigkeit"><i style="width:${ratio * 100}%"></i></div>
+      </article>`;
+    }).join("") : `<p class="hint">Keine Strecke passt zu diesem Filter.</p>`;
+    drawOverview();
+  }
+
+  function showTab(tab) {
+    document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === tab));
+    $("tab-list").classList.toggle("hidden", tab !== "list");
+    $("tab-planner").classList.toggle("hidden", tab !== "planner");
+    $("tab-detail").classList.add("hidden");
+    if (tab === "planner") renderPlanner();
+  }
+
+  function showDetail(id, fly) {
+    const r = state.byId[id];
+    if (!r) return;
+    document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === "list"));
+    $("tab-list").classList.add("hidden");
+    $("tab-planner").classList.add("hidden");
+    const d = $("tab-detail");
+    d.classList.remove("hidden");
+    const tm = r.time;
+    d.innerHTML = `<div class="detail">
+      <button class="back" id="backBtn">← alle Pässe</button>
+      <h2>${r.name}</h2>
+      <div class="ft">${r.from} → ${r.to} · ${INFO.regions[r.region] || ""}</div>
+      <div class="badges">${badgeHtml(r)}</div>
+      <div class="verdict">${r.m.verdict}</div>
+      <p class="desc">${r.desc}</p>
+      <div class="btn-row">
+        <button class="btn primary" data-go="auto">▶ Losfahren</button>
+        <button class="btn" data-go="self">🎮 Selbst fahren</button>
+        <button class="btn ghost" data-plan="${r.id}">＋ Tourplaner</button>
+      </div>
+      <div class="kv">
+        <div><small>${r.region === "TOUR" ? "Höchster Punkt" : "Passhöhe"}</small><b>${fmt(r.info.height)} m ü. M.</b></div>
+        <div><small>Länge</small><b>${fmt(r.m.lengthKm, 1)} km</b></div>
+        <div><small>Spitzkehren</small><b>${r.m.hairpins}</b></div>
+        <div><small>Kurven</small><b>${r.m.curves} (${fmt(r.m.curvesPerKm, 1)}/km)</b></div>
+        <div><small>Höhenmeter</small><b>↑ ${fmt(r.m.climb)} · ↓ ${fmt(r.m.descent)}</b></div>
+        <div><small>Max. Steigung</small><b>ca. ${fmt(r.m.maxGrade)} %</b></div>
+        <div><small>Fahrzeit 🏍 Töff</small><b>${fmtTime(tm.moto)}</b></div>
+        <div><small>Fahrzeit 🚗 Cabrio</small><b>${fmtTime(tm.cabrio)}</b></div>
+        <div class="wide"><small>Wintersperre (typisch)</small><b>${r.info.winter}</b></div>
+      </div>
+      <ul class="notes">${r.info.notes.map((n) => `<li>${n}</li>`).join("")}</ul>
+      <h3 class="sub-h">Etappen</h3>
+      <ul class="wp-list">${r.waypoints.map((w) => `<li data-km="${w.km}"><span>${w.name}</span><span class="muted">km ${fmt(w.km, 1)} · ${fmt(w.h)} m</span></li>`).join("")}</ul>
+      <p class="disclaimer">Messwerte aus swisstopo-Daten berechnet (Kurven ab 35°, Kehren ab 150° Richtungsänderung). Sperrzeiten sind Erfahrungswerte – aktuelle Passzustände vor der Fahrt prüfen. Fahrzeit ohne Pausen bei angepasstem Tempo, max. 80 km/h.</p>
+    </div>`;
+    $("backBtn").onclick = () => { showTab("list"); if (!state.active) flyHome(); };
+    d.querySelectorAll("[data-go]").forEach((b) => (b.onclick = () => startDrive([{ id: r.id, rev: false }], b.dataset.go)));
+    d.querySelector("[data-plan]").onclick = () => { addToPlan(r.id); showTab("planner"); };
+    d.querySelectorAll(".wp-list li").forEach((li) => (li.onclick = () => {
+      startDrive([{ id: r.id, rev: false }], "auto", parseFloat(li.dataset.km) * 1000, false);
+    }));
+    if (fly && !state.active) flyToRoute(r.coords);
+    setUrl({ strecke: id });
+  }
+
+  function flyToRoute(coords) {
+    const pts = [];
+    const step = Math.max(1, Math.floor(coords.length / 60));
+    for (let i = 0; i < coords.length; i += step) pts.push(C.Cartesian3.fromDegrees(coords[i][0], coords[i][1], coords[i][2] + state.offset));
+    const bs = C.BoundingSphere.fromPoints(pts);
+    state.viewer.camera.flyToBoundingSphere(bs, { offset: new C.HeadingPitchRange(C.Math.toRadians(-20), C.Math.toRadians(-38), bs.radius * 2.3), duration: 1.8 });
+  }
+
+  // =====================================================================
+  //  Tourplaner
+  // =====================================================================
+  function addToPlan(id) {
+    // Richtung automatisch passend zur vorherigen Etappe wählen
+    const r = state.byId[id];
+    let rev = false;
+    if (state.plan.length) {
+      const prevEnd = endOf(state.plan[state.plan.length - 1]);
+      rev = M.segDist(prevEnd, r.coords[r.coords.length - 1]) < M.segDist(prevEnd, r.coords[0]);
+    }
+    state.plan.push({ id, rev });
+    renderPlanner();
+    toast(`${r.name} zum Tourplaner hinzugefügt`);
+  }
+  const startOf = (p) => { const c = state.byId[p.id].coords; return p.rev ? c[c.length - 1] : c[0]; };
+  const endOf = (p) => { const c = state.byId[p.id].coords; return p.rev ? c[0] : c[c.length - 1]; };
+
+  function planSummary() {
+    const veh = $("planVehicle").value;
+    const pause = parseFloat($("planPause").value) * 60;
+    let km = 0, pins = 0, climb = 0, t = 0, transfer = 0, transferT = 0;
+    const gaps = [];
+    state.plan.forEach((p, i) => {
+      const r = state.byId[p.id];
+      km += r.m.lengthKm; pins += r.m.hairpins; climb += p.rev ? r.m.descent : r.m.climb;
+      t += r.time[veh] + pause;
+      if (i > 0) {
+        const g = M.segDist(endOf(state.plan[i - 1]), startOf(p)) / 1000;
+        gaps.push(g);
+        if (g > 1.5) { transfer += g * 1.35; transferT += (g * 1.35) / 55 * 3600; }
+      }
+    });
+    return { km, pins, climb, t: t + transferT, transfer, gaps };
+  }
+
+  function renderPlanner() {
+    const list = $("planList");
+    const sum = planSummary();
+    if (!state.plan.length) {
+      list.innerHTML = `<li class="plan-empty">Noch keine Pässe gewählt. Tipp: mit einem Pass starten und dann einen anschliessenden hinzufügen.</li>`;
+    } else {
+      list.innerHTML = state.plan.map((p, i) => {
+        const r = state.byId[p.id];
+        const gap = i > 0 ? sum.gaps[i - 1] : 0;
+        const gapHtml = i > 0 ? `<li class="gap ${gap <= 1.5 ? "ok" : ""}">${gap <= 1.5 ? "✓ direkter Anschluss" : `↝ Verbindungsstrecke ca. ${fmt(gap * 1.35)} km (wird im 3D übersprungen)`}</li>` : "";
+        return `${gapHtml}<li>
+          <span class="nm">${i + 1}. ${r.name}<small>${p.rev ? r.to : r.from} → ${p.rev ? r.from : r.to} · ${fmt(r.m.lengthKm, 1)} km · ${r.m.hairpins} Kehren</small></span>
+          <button data-act="rev" data-i="${i}" title="Richtung umkehren">⇄</button>
+          <button data-act="up" data-i="${i}" title="nach oben" ${i === 0 ? "disabled" : ""}>↑</button>
+          <button data-act="del" data-i="${i}" title="entfernen">✕</button>
+        </li>`;
+      }).join("");
+    }
+    $("planStats").innerHTML = state.plan.length ? `
+      <div><b>${fmt(sum.km + sum.transfer)}</b>km total</div>
+      <div><b>${sum.pins}</b>Kehren</div>
+      <div><b>${fmt(sum.climb)}</b>Hm ↑</div>
+      <div><b>${fmtTime(sum.t)}</b>Fahrzeit inkl. Pausen</div>
+      <div><b>${state.plan.length}</b>Pässe</div>
+      <div><b>${fmt(sum.transfer)}</b>km Verbindung</div>` : "";
+    ["planDrive", "planShare", "planClear"].forEach((b) => ($(b).disabled = !state.plan.length));
+    // Vorschläge: anschliessende Pässe zuerst
+    const lastEnd = state.plan.length ? endOf(state.plan[state.plan.length - 1]) : null;
+    const cand = state.routes.filter((r) => r.region !== "TOUR").map((r) => {
+      const d = lastEnd ? Math.min(M.segDist(lastEnd, r.coords[0]), M.segDist(lastEnd, r.coords[r.coords.length - 1])) / 1000 : 0;
+      return { r, d };
+    }).sort((a, b) => (lastEnd ? a.d - b.d : score(b.r) - score(a.r)));
+    $("planAdd").innerHTML = cand.map(({ r, d }) => `<button data-add="${r.id}"><span>${r.name}</span><small>${lastEnd ? (d < 1.5 ? "✓ schliesst an" : `${fmt(d)} km entfernt`) : `${r.m.hairpins} Kehren · ${fmt(r.m.lengthKm, 0)} km`}</small></button>`).join("");
+  }
+
+  function planAction(e) {
+    const b = e.target.closest("button[data-act]");
+    if (!b) return;
+    const i = +b.dataset.i;
+    if (b.dataset.act === "del") state.plan.splice(i, 1);
+    if (b.dataset.act === "rev") state.plan[i].rev = !state.plan[i].rev;
+    if (b.dataset.act === "up" && i > 0) [state.plan[i - 1], state.plan[i]] = [state.plan[i], state.plan[i - 1]];
+    renderPlanner();
+  }
+
+  // =====================================================================
+  //  Fahrt
+  // =====================================================================
+  function startDrive(parts, drive, startS, autoplay = true) {
+    stopDrive(true);
+    const d = makeDrive(parts);
+    const off = state.offset;
+    d.pos = d.coords.map((c) => C.Cartesian3.fromDegrees(c[0], c[1], c[2] + off + 0.15));
+    d.prof = M.speedProfile(d.coords, d.m, VEH[state.vehicle]);
+    d.s = Math.max(0, Math.min(startS || 0, d.length - 1));
+    d.v = 0; d.playing = false; d.errors = 0; d.warned = new Set(); d.idx = 0; d.startTime = 0; d.elapsed = 0;
+    state.active = d;
+    state.drive = drive === "self" ? "self" : "auto";
+    state.camPos = null;
+    state.look = { yaw: 0, pitch: 0 };
+    document.body.classList.add("drive");
+    $("hud").classList.remove("hidden");
+    $("camBar").classList.remove("hidden");
+    $("hudName").textContent = d.name;
+    setSeg("driveSeg", "drive", state.drive);
+    $("tlSel").disabled = state.drive === "self";
+    state.overview.forEach((e) => (e.show = false));
+    // Routenlinie
+    const flat = [];
+    d.coords.forEach((c) => flat.push(c[0], c[1]));
+    state.routeLine = state.viewer.entities.add({
+      polyline: { positions: C.Cartesian3.fromDegreesArray(flat), width: 6, clampToGround: true, material: C.Color.fromCssColorString("#ff6b1a").withAlpha(0.55) },
+    });
+    state.routeLine.show = $("lyrLine").checked;
+    // Etappen-Beschriftung
+    state.wpEnts = d.wps.map((w) => {
+      const p = posAt(d, w.s);
+      return state.viewer.entities.add({
+        position: C.Cartesian3.add(p, C.Cartesian3.multiplyByScalar(C.Ellipsoid.WGS84.geodeticSurfaceNormal(p, new C.Cartesian3()), 40, new C.Cartesian3()), new C.Cartesian3()),
+        label: { text: w.name, font: "600 14px Inter, sans-serif", fillColor: C.Color.WHITE, outlineColor: C.Color.BLACK, outlineWidth: 3,
+          style: C.LabelStyle.FILL_AND_OUTLINE, disableDepthTestDistance: Number.POSITIVE_INFINITY, distanceDisplayCondition: new C.DistanceDisplayCondition(0, 8000) },
+      });
+    });
+    buildVehicle();
+    setCam(state.cam);
+    drawProfile();
+    if (window.innerWidth <= 900) document.body.classList.add("side-closed");
+    if (autoplay) setPlaying(true);
+    else updateHud();
+    const p = parts.length === 1 ? { strecke: parts[0].id } : { tour: parts.map((x) => x.id + (x.rev ? "-r" : "")).join(",") };
+    setUrl(p);
+    if (state.drive === "self") toast("Selbst fahren: ↑/W = Gas, ↓/S = Bremse. Halte dich an das empfohlene Kurventempo!");
+  }
+
+  function stopDrive(silent) {
+    const d = state.active;
+    if (!d) return;
+    const ents = state.viewer.entities;
+    if (state.routeLine) ents.remove(state.routeLine);
+    (state.wpEnts || []).forEach((e) => ents.remove(e));
+    (state.vehEnts || []).forEach((e) => ents.remove(e));
+    state.routeLine = null; state.wpEnts = []; state.vehEnts = [];
+    state.active = null;
+    document.body.classList.remove("drive");
+    $("hud").classList.add("hidden");
+    $("camBar").classList.add("hidden");
+    $("warn").classList.add("hidden");
+    document.querySelectorAll(".finish").forEach((e) => e.remove());
+    state.viewer.scene.screenSpaceCameraController.enableInputs = true;
+    state.overview.forEach((e) => (e.show = true));
+    if (!silent) {
+      document.body.classList.remove("side-closed");
+      $("sideOpen").classList.add("hidden");
+    }
+  }
+
+  function setPlaying(p) {
+    const d = state.active;
+    if (!d) return;
+    if (p && d.s >= d.length - 1) { d.s = 0; d.warned.clear(); d.errors = 0; d.elapsed = 0; }
+    d.playing = p;
+    $("playBtn").textContent = p ? "⏸" : "▶";
+    if (state.drive === "self" && p) d.v = Math.max(d.v, 0);
+  }
+
+  // ---------- Geometrie entlang der Strecke ----------
+  function findIndex(d, s) {
+    const S = d.m.s;
+    let lo = 0, hi = S.length - 1;
+    if (d.idx < hi && S[d.idx] <= s && S[d.idx + 1] >= s) return d.idx;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (S[mid] <= s) lo = mid; else hi = mid;
+    }
+    d.idx = lo;
+    return lo;
+  }
+  function posAt(d, s, out) {
+    s = Math.max(0, Math.min(d.length, s));
+    const i = findIndex(d, s);
+    const j = Math.min(i + 1, d.pos.length - 1);
+    const L = d.m.s[j] - d.m.s[i];
+    const t = L > 0 ? (s - d.m.s[i]) / L : 0;
+    return C.Cartesian3.lerp(d.pos[i], d.pos[j], t, out || new C.Cartesian3());
+  }
+  function valAt(d, arr, s) {
+    const i = findIndex(d, s);
+    const j = Math.min(i + 1, arr.length - 1);
+    const L = d.m.s[j] - d.m.s[i];
+    const t = L > 0 ? (s - d.m.s[i]) / L : 0;
+    return arr[i] + (arr[j] - arr[i]) * t;
+  }
+  /* Lokales Koordinatensystem am Fahrzeug: x = vorwärts, y = links, z = oben */
+  function frameAt(d, s, lean) {
+    const p = posAt(d, s);
+    const a = posAt(d, s - 4), b = posAt(d, s + 4);
+    const f = C.Cartesian3.normalize(C.Cartesian3.subtract(b, a, new C.Cartesian3()), new C.Cartesian3());
+    const up0 = C.Ellipsoid.WGS84.geodeticSurfaceNormal(p, new C.Cartesian3());
+    let left = C.Cartesian3.normalize(C.Cartesian3.cross(up0, f, new C.Cartesian3()), new C.Cartesian3());
+    let up = C.Cartesian3.cross(f, left, new C.Cartesian3());
+    if (lean) {
+      const cl = Math.cos(lean), sl = Math.sin(lean);
+      const up2 = C.Cartesian3.add(C.Cartesian3.multiplyByScalar(up, cl, new C.Cartesian3()), C.Cartesian3.multiplyByScalar(left, -sl, new C.Cartesian3()), new C.Cartesian3());
+      const left2 = C.Cartesian3.add(C.Cartesian3.multiplyByScalar(left, cl, new C.Cartesian3()), C.Cartesian3.multiplyByScalar(up, sl, new C.Cartesian3()), new C.Cartesian3());
+      up = up2; left = left2;
+    }
+    return { p, f, left, up, up0 };
+  }
+  function localToWorld(fr, x, y, z) {
+    const r = C.Cartesian3.clone(fr.p);
+    C.Cartesian3.add(r, C.Cartesian3.multiplyByScalar(fr.f, x, new C.Cartesian3()), r);
+    C.Cartesian3.add(r, C.Cartesian3.multiplyByScalar(fr.left, y, new C.Cartesian3()), r);
+    C.Cartesian3.add(r, C.Cartesian3.multiplyByScalar(fr.up, z, new C.Cartesian3()), r);
+    return r;
+  }
+
+  // ---------- Fahrzeug ----------
+  const PARTS = {
+    moto: [
+      { o: [0, 0, 0.62], d: [1.75, 0.32, 0.42], c: "#ff6b1a" },
+      { o: [0.35, 0, 0.88], d: [0.6, 0.38, 0.22], c: "#d9520c" },
+      { o: [0.72, 0, 0.33], d: [0.64, 0.14, 0.64], c: "#1b1b1b" },
+      { o: [-0.72, 0, 0.33], d: [0.66, 0.2, 0.66], c: "#1b1b1b" },
+      { o: [-0.12, 0, 1.2], d: [0.42, 0.44, 0.62], c: "#2a3646" },
+      { o: [0.08, 0, 1.66], d: [0.3, 0.28, 0.3], c: "#f2f2f2" },
+      { o: [0.55, 0, 1.05], d: [0.08, 0.7, 0.06], c: "#888" },
+    ],
+    cabrio: [
+      { o: [0, 0, 0.5], d: [4.3, 1.8, 0.55], c: "#c8102e" },
+      { o: [1.35, 0, 0.82], d: [1.4, 1.7, 0.12], c: "#a50d25" },
+      { o: [0.45, 0, 1.05], d: [0.06, 1.62, 0.42], c: "#9fd3ff", a: 0.45 },
+      { o: [-0.35, 0.42, 0.95], d: [0.5, 0.5, 0.4], c: "#1d1d1d" },
+      { o: [-0.35, -0.42, 0.95], d: [0.5, 0.5, 0.4], c: "#1d1d1d" },
+      { o: [1.35, 0.82, 0.34], d: [0.68, 0.26, 0.68], c: "#111" },
+      { o: [1.35, -0.82, 0.34], d: [0.68, 0.26, 0.68], c: "#111" },
+      { o: [-1.35, 0.82, 0.34], d: [0.68, 0.26, 0.68], c: "#111" },
+      { o: [-1.35, -0.82, 0.34], d: [0.68, 0.26, 0.68], c: "#111" },
+    ],
+  };
+  function buildVehicle() {
+    const ents = state.viewer.entities;
+    (state.vehEnts || []).forEach((e) => ents.remove(e));
+    state.vehFrame = null;
+    const PosProp = C.CallbackPositionProperty || C.CallbackProperty;
+    state.vehEnts = PARTS[state.vehicle].map((pt) => ents.add({
+      position: new PosProp(() => (state.vehFrame ? localToWorld(state.vehFrame, pt.o[0], pt.o[1], pt.o[2]) : undefined), false),
+      orientation: new C.CallbackProperty(() => state.vehQuat, false),
+      box: { dimensions: new C.Cartesian3(pt.d[0], pt.d[1], pt.d[2]), material: C.Color.fromCssColorString(pt.c).withAlpha(pt.a || 1) },
+    }));
+  }
+  function setVehicleShow(show) {
+    (state.vehEnts || []).forEach((e) => (e.show = show));
+  }
+
+  // ---------- Kamera ----------
+  function setCam(mode) {
+    state.cam = mode;
+    setSeg("camSeg", "cam", mode);
+    const ctl = state.viewer.scene.screenSpaceCameraController;
+    ctl.enableInputs = mode === "free" || !state.active;
+    state.camPos = null;
+    state.look = { yaw: 0, pitch: 0 };
+    if (state.active) setVehicleShow(mode !== "cockpit");
+  }
+
+  function updateCamera(fr, d, dt, lean) {
+    if (state.cam === "free") return;
+    const cam = state.viewer.camera;
+    const V = VEH[state.vehicle];
+    const v = d.v;
+    let eye, target, upv = fr.up0;
+    // Blick-Richtung horizontal (ohne Neigung des Fahrzeugs)
+    const fFlat = C.Cartesian3.normalize(C.Cartesian3.cross(fr.left, fr.up0, new C.Cartesian3()), new C.Cartesian3());
+    if (state.cam === "cockpit") {
+      eye = C.Cartesian3.add(fr.p, C.Cartesian3.multiplyByScalar(fr.up, V.eye, new C.Cartesian3()), new C.Cartesian3());
+      const ahead = Math.max(22, v * 2.4);
+      const fa = frameAt(d, Math.min(d.length, d.s + ahead));
+      target = C.Cartesian3.add(fa.p, C.Cartesian3.multiplyByScalar(fa.up0, V.eye * 0.75, new C.Cartesian3()), new C.Cartesian3());
+      if (state.vehicle === "moto" && lean) {
+        upv = C.Cartesian3.normalize(C.Cartesian3.add(C.Cartesian3.multiplyByScalar(fr.up0, Math.cos(lean * 0.7), new C.Cartesian3()),
+          C.Cartesian3.multiplyByScalar(fr.left, -Math.sin(lean * 0.7), new C.Cartesian3()), new C.Cartesian3()), new C.Cartesian3());
+      }
+    } else {
+      const [back, hgt] = state.cam === "chase" ? V.chase : [150, 95];
+      eye = C.Cartesian3.add(fr.p, C.Cartesian3.multiplyByScalar(fFlat, -back, new C.Cartesian3()), new C.Cartesian3());
+      C.Cartesian3.add(eye, C.Cartesian3.multiplyByScalar(fr.up0, hgt, new C.Cartesian3()), eye);
+      target = C.Cartesian3.add(fr.p, C.Cartesian3.multiplyByScalar(fr.up0, state.cam === "chase" ? 1.2 : 0, new C.Cartesian3()), new C.Cartesian3());
+      if (state.cam === "drone") C.Cartesian3.add(target, C.Cartesian3.multiplyByScalar(fFlat, 40, new C.Cartesian3()), target);
+    }
+    // Umschauen (Maus ziehen): um den Zielpunkt bzw. das Auge drehen
+    if (state.look.yaw || state.look.pitch) {
+      const q = C.Quaternion.fromAxisAngle(fr.up0, state.look.yaw);
+      const rot = C.Matrix3.fromQuaternion(q);
+      if (state.cam === "cockpit") {
+        let dir = C.Cartesian3.subtract(target, eye, new C.Cartesian3());
+        dir = C.Matrix3.multiplyByVector(rot, dir, dir);
+        const side = C.Cartesian3.normalize(C.Cartesian3.cross(dir, fr.up0, new C.Cartesian3()), new C.Cartesian3());
+        dir = C.Matrix3.multiplyByVector(C.Matrix3.fromQuaternion(C.Quaternion.fromAxisAngle(side, state.look.pitch)), dir, dir);
+        target = C.Cartesian3.add(eye, dir, new C.Cartesian3());
+      } else {
+        let rel = C.Cartesian3.subtract(eye, target, new C.Cartesian3());
+        rel = C.Matrix3.multiplyByVector(rot, rel, rel);
+        const side = C.Cartesian3.normalize(C.Cartesian3.cross(rel, fr.up0, new C.Cartesian3()), new C.Cartesian3());
+        rel = C.Matrix3.multiplyByVector(C.Matrix3.fromQuaternion(C.Quaternion.fromAxisAngle(side, -state.look.pitch)), rel, rel);
+        eye = C.Cartesian3.add(target, rel, new C.Cartesian3());
+      }
+    }
+    // Nicht unter das Gelände
+    if (state.cam !== "cockpit") {
+      const carto = C.Cartographic.fromCartesian(eye);
+      const gh = state.viewer.scene.globe.getHeight(carto);
+      if (gh !== undefined && carto.height < gh + 3) {
+        carto.height = gh + 3;
+        eye = C.Cartographic.toCartesian(carto);
+      }
+    }
+    // Glätten
+    const k = state.cam === "cockpit" ? 1 : 1 - Math.exp(-dt * (state.cam === "chase" ? 6 : 2.5));
+    if (!state.camPos || C.Cartesian3.distance(state.camPos, eye) > 2000) state.camPos = C.Cartesian3.clone(eye);
+    else C.Cartesian3.lerp(state.camPos, eye, k, state.camPos);
+    const dir = C.Cartesian3.normalize(C.Cartesian3.subtract(target, state.camPos, new C.Cartesian3()), new C.Cartesian3());
+    const right = C.Cartesian3.normalize(C.Cartesian3.cross(dir, upv, new C.Cartesian3()), new C.Cartesian3());
+    const up = C.Cartesian3.cross(right, dir, new C.Cartesian3());
+    cam.setView({ destination: state.camPos, orientation: { direction: dir, up } });
+  }
+
+  // ---------- Hauptschleife ----------
+  let lastT = performance.now();
+  function tick() {
+    const now = performance.now();
+    const dt = Math.min(0.1, (now - lastT) / 1000);
+    lastT = now;
+    const d = state.active;
+    if (!d) return;
+    const V = VEH[state.vehicle];
+    const vAdv = valAt(d, d.prof.v, d.s);
+    if (d.playing) {
+      if (state.drive === "auto") {
+        d.v += (vAdv - d.v) * Math.min(1, dt * 3);
+        d.s += d.v * dt * state.timeScale;
+      } else {
+        const gas = state.keys.up, brake = state.keys.down;
+        if (gas) d.v += 3.2 * dt; else if (brake) d.v -= 7 * dt; else d.v -= 0.35 * dt;
+        d.v = Math.max(0, Math.min(d.v, 130 / 3.6));
+        d.s += d.v * dt;
+      }
+      d.elapsed += dt * (state.drive === "auto" ? state.timeScale : 1);
+      if (d.s >= d.length - 0.5) { d.s = d.length - 0.5; finish(d); }
+    }
+    // Schräglage (Töff)
+    const k = valAt(d, d.m.curv, d.s);
+    let lean = 0;
+    if (state.vehicle === "moto") lean = Math.max(-0.7, Math.min(0.7, Math.atan((d.v * d.v * k) / 9.81)));
+    const fr = frameAt(d, d.s, lean);
+    state.vehFrame = fr;
+    const mtx = new C.Matrix3();
+    C.Matrix3.setColumn(mtx, 0, fr.f, mtx);
+    C.Matrix3.setColumn(mtx, 1, fr.left, mtx);
+    C.Matrix3.setColumn(mtx, 2, fr.up, mtx);
+    state.vehQuat = C.Quaternion.fromRotationMatrix(mtx);
+    updateCamera(fr, d, dt, lean);
+    updateHud(vAdv);
+  }
+
+  function finish(d) {
+    setPlaying(false);
+    if (document.querySelector(".finish")) return;
+    const box = document.createElement("div");
+    box.className = "finish";
+    const pins = d.m.hairpinList.length;
+    box.innerHTML = `<h2>🏁 Ziel erreicht</h2>
+      <p>${d.name}: ${fmt(d.length / 1000, 1)} km, ${pins} Kehren gemeistert.</p>
+      ${state.drive === "self" ? `<p>Fahrzeit ${fmtTime(d.elapsed)} · ${d.errors ? `⚠ ${d.errors}× zu schnell in eine Kurve` : "✓ alle Kurven sauber gefahren"}</p>` : ""}
+      <div class="btn-row"><button class="btn primary" id="finAgain">↺ Nochmals</button><button class="btn" id="finClose">Zur Übersicht</button></div>`;
+    document.body.appendChild(box);
+    $("finAgain").onclick = () => { box.remove(); d.s = 0; d.v = 0; d.elapsed = 0; d.errors = 0; d.warned.clear(); setPlaying(true); };
+    $("finClose").onclick = () => { box.remove(); exitDrive(); };
+  }
+
+  // ---------- HUD ----------
+  let hudT = 0;
+  function updateHud(vAdv) {
+    const d = state.active;
+    if (!d) return;
+    const now = performance.now();
+    const kmh = d.v * 3.6;
+    $("spd").textContent = fmt(kmh);
+    // Kurvenwarnung
+    const look = Math.max(160, d.v * 9);
+    const nextCurve = d.m.curveList.find((c) => c.s1 > d.s && c.s0 - d.s < look);
+    const w = $("warn");
+    let tooFast = false;
+    if (state.drive === "self") {
+      // empfohlenes Tempo in den nächsten 40 m
+      let vmin = 1e9;
+      for (let x = 0; x <= 40; x += 10) vmin = Math.min(vmin, valAt(d, d.prof.v, Math.min(d.length, d.s + x)));
+      tooFast = d.v > vmin * 1.25 + 1.5 && d.v > 8;
+      const key = nextCurve ? nextCurve.i0 : -1;
+      if (tooFast && nextCurve && !d.warned.has(key) && nextCurve.s0 - d.s < 30) { d.warned.add(key); d.errors++; }
+    }
+    $("spd").parentElement.classList.toggle("fast", tooFast);
+    if (nextCurve) {
+      const dist = Math.max(0, nextCurve.s0 - d.s);
+      let vrec = 1e9;
+      for (let i = nextCurve.i0; i <= nextCurve.i1; i++) vrec = Math.min(vrec, d.prof.v[i]);
+      const hp = nextCurve.hairpin;
+      const pinNo = hp ? d.m.hairpinList.filter((h) => h.i0 <= nextCurve.i1).length : 0;
+      const arrow = hp ? (nextCurve.dir === "links" ? "⤺" : "⤻") : nextCurve.dir === "links" ? "↰" : "↱";
+      w.className = "warn" + (hp ? " hairpin" : "") + (tooFast ? " danger" : "");
+      w.innerHTML = `<span class="arrow">${arrow}</span><div>${tooFast ? "Zu schnell! Bremsen" : hp ? `Kehre ${pinNo}/${d.m.hairpinList.length} ${nextCurve.dir}` : `${nextCurve.dir === "links" ? "Links" : "Rechts"}kurve ${Math.round(nextCurve.angle)}°`}
+        <small>${dist > 5 ? `in ${fmt(Math.round(dist / 10) * 10)} m · ` : "jetzt · "}empfohlen ${fmt(Math.round(vrec * 3.6 / 5) * 5)} km/h</small></div>`;
+    } else w.className = "warn hidden";
+
+    if (now - hudT < 120) return;
+    hudT = now;
+    $("hKm").textContent = `${fmt(d.s / 1000, 1)} / ${fmt(d.length / 1000, 1)} km`;
+    const h = valAt(d, d.m.h, d.s);
+    $("hAlt").textContent = `${fmt(h)} m`;
+    const h2 = valAt(d, d.m.h, Math.min(d.length, d.s + 50)), h1 = valAt(d, d.m.h, Math.max(0, d.s - 50));
+    const span = Math.min(d.length, d.s + 50) - Math.max(0, d.s - 50);
+    const g = span > 10 ? ((h2 - h1) / span) * 100 : 0;
+    $("hGrade").textContent = `${g >= 0 ? "↗" : "↘"} ${fmt(Math.abs(g), 0)} %`;
+    const passed = d.m.hairpinList.filter((x) => x.s <= d.s).length;
+    $("hPins").textContent = `${passed} / ${d.m.hairpinList.length}`;
+    const remain = d.prof.time[d.prof.time.length - 1] - valAt(d, d.prof.time, d.s);
+    $("hEta").textContent = state.drive === "auto" ? fmtTime(remain / state.timeScale) : fmtTime(remain);
+    const nxt = d.wps.find((x) => x.s > d.s + 50);
+    $("hudNext").textContent = nxt ? `→ ${nxt.name} in ${fmt((nxt.s - d.s) / 1000, 1)} km (${fmt(nxt.h)} m)` : "→ Ziel";
+    drawProfileMarker();
+  }
+
+  // ---------- Höhenprofil ----------
+  let profileImg = null;
+  function drawProfile() {
+    const d = state.active;
+    const cv = $("profile");
+    const dpr = window.devicePixelRatio || 1;
+    const W = cv.clientWidth || 600, H = 70;
+    cv.width = W * dpr; cv.height = H * dpr;
+    const ctx = cv.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    const hs = d.m.h;
+    let lo = Infinity, hi = -Infinity;
+    for (const x of hs) { lo = Math.min(lo, x); hi = Math.max(hi, x); }
+    lo -= 40; hi += 60;
+    const X = (s) => (s / d.length) * W, Y = (h) => H - 4 - ((h - lo) / (hi - lo)) * (H - 18);
+    const grd = ctx.createLinearGradient(0, 0, 0, H);
+    grd.addColorStop(0, "rgba(255,107,26,.55)"); grd.addColorStop(1, "rgba(255,107,26,.05)");
+    ctx.beginPath(); ctx.moveTo(0, H);
+    const step = Math.max(1, Math.floor(hs.length / W));
+    for (let i = 0; i < hs.length; i += step) ctx.lineTo(X(d.m.s[i]), Y(hs[i]));
+    ctx.lineTo(W, H); ctx.closePath(); ctx.fillStyle = grd; ctx.fill();
+    ctx.beginPath();
+    for (let i = 0; i < hs.length; i += step) (i ? ctx.lineTo : ctx.moveTo).call(ctx, X(d.m.s[i]), Y(hs[i]));
+    ctx.strokeStyle = "#ff6b1a"; ctx.lineWidth = 1.5; ctx.stroke();
+    // Kehren
+    ctx.fillStyle = "#ffd2b8";
+    d.m.hairpinList.forEach((x) => { ctx.fillRect(X(x.s) - 0.5, 0, 1, 5); });
+    // Übergänge zwischen Etappen
+    ctx.strokeStyle = "rgba(255,204,51,.7)"; ctx.setLineDash([3, 3]);
+    d.jumps.forEach((j) => { ctx.beginPath(); ctx.moveTo(X(j.s), 0); ctx.lineTo(X(j.s), H); ctx.stroke(); });
+    ctx.setLineDash([]);
+    // Etappen
+    ctx.font = "10px Inter, sans-serif"; ctx.fillStyle = "#c5d1e0"; ctx.textAlign = "center";
+    let lastX = -100;
+    d.wps.forEach((w) => {
+      const x = Math.max(20, Math.min(W - 20, X(w.s)));
+      if (x - lastX < 60) return;
+      lastX = x;
+      ctx.fillText(w.name.length > 14 ? w.name.slice(0, 13) + "…" : w.name, x, 12);
+    });
+    profileImg = ctx.getImageData(0, 0, cv.width, cv.height);
+    state.profScale = { X, Y, W, H, dpr };
+  }
+  function drawProfileMarker() {
+    const d = state.active;
+    if (!d || !profileImg) return;
+    const cv = $("profile");
+    const ctx = cv.getContext("2d");
+    ctx.putImageData(profileImg, 0, 0);
+    const { X, Y, H } = state.profScale;
+    const x = X(d.s), y = Y(valAt(d, d.m.h, d.s));
+    ctx.strokeStyle = "rgba(255,255,255,.6)"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+    ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // =====================================================================
+  //  Bedienung
+  // =====================================================================
+  function setSeg(id, key, val) {
+    document.querySelectorAll(`#${id} button`).forEach((b) => b.classList.toggle("active", b.dataset[key] === val));
+  }
+  let toastT;
+  function toast(msg) {
+    const t = $("toast");
+    t.textContent = msg;
+    t.classList.remove("hidden");
+    clearTimeout(toastT);
+    toastT = setTimeout(() => t.classList.add("hidden"), 3800);
+  }
+  function setUrl(p) {
+    const u = new URL(location.href);
+    u.searchParams.delete("strecke"); u.searchParams.delete("tour");
+    Object.entries(p).forEach(([k, v]) => v && u.searchParams.set(k, v));
+    history.replaceState(null, "", u);
+  }
+  function exitDrive() {
+    const d = state.active;
+    stopDrive();
+    if (d && d.parts.length === 1) showDetail(d.parts[0].id, true);
+    else { showTab("planner"); flyHome(); }
+  }
+
+  function bindUi() {
+    document.querySelectorAll(".tab").forEach((t) => (t.onclick = () => showTab(t.dataset.tab)));
+    $("badgeFilter").onclick = (e) => {
+      const b = e.target.closest(".chip"); if (!b) return;
+      state.filter.badge = b.dataset.badge;
+      $("badgeFilter").querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c === b));
+      renderList();
+    };
+    $("regionFilter").onclick = (e) => {
+      const b = e.target.closest(".chip"); if (!b || b.disabled) return;
+      state.filter.region = b.dataset.region;
+      $("regionFilter").querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c === b));
+      renderList();
+    };
+    $("sortSel").onchange = (e) => { state.sort = e.target.value; renderList(); };
+    $("routeList").onclick = (e) => { const c = e.target.closest(".card"); if (c) showDetail(c.dataset.id, true); };
+    $("routeList").onmouseover = (e) => {
+      const c = e.target.closest(".card");
+      state.overview.forEach((en) => {
+        if (!en.polyline) return;
+        const id = en.properties.routeId.getValue();
+        en.polyline.width = c && id === c.dataset.id ? 10 : 5;
+      });
+    };
+    $("sideToggle").onclick = () => { document.body.classList.add("side-closed"); $("sideOpen").classList.remove("hidden"); };
+    $("sideOpen").onclick = () => { document.body.classList.remove("side-closed"); $("sideOpen").classList.add("hidden"); };
+    $("homeBtn").onclick = () => { if (state.active) exitDrive(); showTab("list"); flyHome(); setUrl({}); };
+
+    // Planer
+    $("planList").onclick = planAction;
+    $("planAdd").onclick = (e) => { const b = e.target.closest("[data-add]"); if (b) addToPlan(b.dataset.add); };
+    $("planVehicle").onchange = renderPlanner;
+    $("planPause").onchange = renderPlanner;
+    $("planClear").onclick = () => { state.plan = []; renderPlanner(); };
+    $("planDrive").onclick = () => {
+      state.vehicle = $("planVehicle").value; setSeg("vehSeg", "veh", state.vehicle);
+      startDrive(state.plan.map((p) => ({ ...p })), "auto");
+    };
+    $("planShare").onclick = () => {
+      const u = new URL(location.href);
+      u.searchParams.delete("strecke");
+      u.searchParams.set("tour", state.plan.map((x) => x.id + (x.rev ? "-r" : "")).join(","));
+      navigator.clipboard?.writeText(u.toString()).then(() => toast("Link zur Tour kopiert"), () => toast(u.toString()));
+    };
+
+    // Fahrt
+    $("playBtn").onclick = () => state.active && setPlaying(!state.active.playing);
+    $("camSeg").onclick = (e) => { const b = e.target.closest("button"); if (b) setCam(b.dataset.cam); };
+    $("vehSeg").onclick = (e) => {
+      const b = e.target.closest("button"); if (!b) return;
+      state.vehicle = b.dataset.veh; setSeg("vehSeg", "veh", state.vehicle);
+      if (state.active) {
+        state.active.prof = M.speedProfile(state.active.coords, state.active.m, VEH[state.vehicle]);
+        buildVehicle(); setVehicleShow(state.cam !== "cockpit");
+      }
+    };
+    $("driveSeg").onclick = (e) => {
+      const b = e.target.closest("button"); if (!b) return;
+      state.drive = b.dataset.drive; setSeg("driveSeg", "drive", state.drive);
+      $("tlSel").disabled = state.drive === "self";
+      if (state.drive === "self") toast("↑/W = Gas, ↓/S = Bremse – auf dem Handy die Bildschirmhälften gedrückt halten.");
+    };
+    $("tlSel").onchange = (e) => (state.timeScale = parseFloat(e.target.value));
+    $("exitDrive").onclick = exitDrive;
+    $("profile").onclick = (e) => {
+      const d = state.active; if (!d) return;
+      const r = e.target.getBoundingClientRect();
+      d.s = ((e.clientX - r.left) / r.width) * d.length;
+      d.v = valAt(d, d.prof.v, d.s);
+      state.camPos = null;
+      document.querySelectorAll(".finish").forEach((x) => x.remove());
+    };
+    window.addEventListener("resize", () => state.active && drawProfile());
+
+    // Tastatur
+    const keyMap = { ArrowUp: "up", KeyW: "up", ArrowDown: "down", KeyS: "down" };
+    window.addEventListener("keydown", (e) => {
+      if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+      if (keyMap[e.code]) { state.keys[keyMap[e.code]] = true; if (state.active) e.preventDefault(); }
+      if (!state.active) return;
+      if (e.code === "Space") { e.preventDefault(); setPlaying(!state.active.playing); }
+      if (e.code === "Escape") exitDrive();
+      const cams = { Digit1: "cockpit", Digit2: "chase", Digit3: "drone", Digit4: "free" };
+      if (cams[e.code]) setCam(cams[e.code]);
+      if (state.drive === "self" && keyMap[e.code] === "up" && !state.active.playing) setPlaying(true);
+    });
+    window.addEventListener("keyup", (e) => { if (keyMap[e.code]) state.keys[keyMap[e.code]] = false; });
+
+    // Umschauen per Maus/Finger (Cockpit/Verfolger/Drohne)
+    const cv = state.viewer.scene.canvas;
+    let drag = null;
+    cv.addEventListener("pointerdown", (e) => {
+      if (!state.active || state.cam === "free") return;
+      if (state.drive === "self" && e.pointerType === "touch") {
+        state.keys[e.clientY < window.innerHeight / 2 ? "up" : "down"] = true;
+        if (!state.active.playing) setPlaying(true);
+        drag = { touchDrive: true };
         return;
       }
-    }
-    S.transactions.push(t);
-    Store.save();
-    toast(`${t.type === 'buy' ? 'Kauf' : 'Verkauf'} ${qtyFmt(t.qty)} ${t.symbol} gespeichert`, 'ok');
-    const k = Store.posKey(t);
-    renderPortfolio();
-    if (!quotes[k] || quotes[k].error) {
-      Api.getQuote(t).then(q => { quotes[k] = q; }).catch(err => { quotes[k] = { error: err.message }; }).finally(renderPortfolio);
-    }
-  });
-
-  function deleteTx(id) {
-    const t = S.transactions.find(x => x.id === id);
-    if (!t || !confirm(`Transaktion ${t.type === 'buy' ? 'Kauf' : 'Verkauf'} ${t.symbol} vom ${t.date} löschen?`)) return;
-    S.transactions = S.transactions.filter(x => x.id !== id);
-    Store.state.transactions = S.transactions;
-    Store.save();
-    renderPortfolio();
+      drag = { x: e.clientX, y: e.clientY, yaw: state.look.yaw, pitch: state.look.pitch };
+    });
+    window.addEventListener("pointermove", (e) => {
+      if (!drag || drag.touchDrive) return;
+      state.look.yaw = drag.yaw - (e.clientX - drag.x) * 0.006;
+      state.look.pitch = Math.max(-0.9, Math.min(0.9, drag.pitch + (e.clientY - drag.y) * 0.004));
+    });
+    window.addEventListener("pointerup", () => {
+      if (drag && drag.touchDrive) { state.keys.up = false; state.keys.down = false; }
+      drag = null;
+    });
+    cv.addEventListener("dblclick", () => { state.look = { yaw: 0, pitch: 0 }; });
   }
 
-  /* ---------- Manueller Kurs ---------- */
-  let priceKey = null;
-  function openPrice(key) {
-    priceKey = key;
-    const [cl, sym, ex, ccy] = key.split('|');
-    $('#priceFor').textContent = `${sym}${ex ? ' · ' + ex : ''} · ${CLASS_LABEL[cl]} · ${ccy}`;
-    const f = $('#formPrice');
-    f.price.value = S.manualPrices[key]?.price ?? quotes[key]?.price ?? '';
-    $('#dlgPrice').showModal();
-  }
-  $('#formPrice').addEventListener('submit', e => {
-    if (e.submitter && e.submitter.value === 'cancel') return;
-    const p = parseFloat(e.target.price.value);
-    if (!(p >= 0)) { e.preventDefault(); return; }
-    S.manualPrices[priceKey] = { price: p, ts: Date.now() };
-    Store.save();
-    const q = quotes[priceKey];
-    if (!q || q.error || q.source !== 'live') quotes[priceKey] = { price: p, changePct: null, source: 'manuell', ts: Date.now() };
-    renderPortfolio();
-  });
-
-  /* ---------- Watchlist ---------- */
-  let editWatchId = null;
-  function openWatch(w) {
-    const f = $('#formWatch');
-    f.reset();
-    editWatchId = w ? w.id : null;
-    f.currency.value = 'USD';
-    if (w) for (const k of ['assetClass', 'symbol', 'exchange', 'currency', 'alertBelow', 'alertAbove']) f[k].value = w[k] ?? '';
-    $('#dlgWatch').showModal();
-    if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
-  }
-  $('#formWatch').addEventListener('submit', e => {
-    if (e.submitter && e.submitter.value === 'cancel') return;
-    const f = e.target;
-    const w = {
-      id: editWatchId || Store.uid(), assetClass: f.assetClass.value, symbol: f.symbol.value.trim().toUpperCase(),
-      exchange: f.exchange.value.trim().toUpperCase(), currency: f.currency.value,
-      alertBelow: f.alertBelow.value, alertAbove: f.alertAbove.value
-    };
-    const i = S.watchlist.findIndex(x => x.id === w.id);
-    if (i >= 0) S.watchlist[i] = w; else S.watchlist.push(w);
-    delete S.alertState[w.id];
-    Store.save();
-    const k = Store.posKey(w);
-    renderPortfolio();
-    Api.getQuote(w).then(q => { quotes[k] = q; checkAlerts(); }).catch(err => { quotes[k] = { error: err.message }; }).finally(renderPortfolio);
-  });
-
-  /* ---------- Delegierte Klicks ---------- */
-  document.addEventListener('click', e => {
-    const b = e.target.closest('button, a');
-    if (!b) return;
-    if (b.dataset.goto) { e.preventDefault(); showTab(b.dataset.goto); return; }
-    if (b.dataset.delTx) return deleteTx(b.dataset.delTx);
-    if (b.dataset.act) {
-      const p = positions().find(x => x.key === b.dataset.key);
-      if (!p) return;
-      const pre = { assetClass: p.assetClass, symbol: p.symbol, name: p.name, exchange: p.exchange, currency: p.currency, price: quotes[p.key]?.price ?? '' };
-      if (b.dataset.act === 'buy') openTx({ ...pre, type: 'buy' });
-      if (b.dataset.act === 'sell') openTx({ ...pre, type: 'sell', qty: p.qty });
-      if (b.dataset.act === 'price') openPrice(p.key);
-      if (b.dataset.act === 'analyze') { showTab('signale'); runAnalysis(p); }
+  // =====================================================================
+  //  Start
+  // =====================================================================
+  async function main() {
+    if (!C) {
+      $("loading").innerHTML = "<p>Die 3D-Bibliothek konnte nicht geladen werden. Bitte Internetverbindung prüfen.</p>";
       return;
     }
-    if (b.dataset.watchDel) {
-      S.watchlist = S.watchlist.filter(w => w.id !== b.dataset.watchDel);
-      Store.state.watchlist = S.watchlist;
-      Store.save(); renderPortfolio(); return;
-    }
-    if (b.dataset.watchEdit) return openWatch(S.watchlist.find(w => w.id === b.dataset.watchEdit));
-    if (b.dataset.watchAnalyze) { showTab('signale'); runAnalysis(S.watchlist.find(w => w.id === b.dataset.watchAnalyze)); return; }
-    if (b.dataset.jEdit) return openTrade(S.journal.find(j => j.id === b.dataset.jEdit));
-    if (b.dataset.jDel) {
-      if (!confirm('Trade aus dem Journal löschen?')) return;
-      S.journal = S.journal.filter(j => j.id !== b.dataset.jDel);
-      Store.state.journal = S.journal;
-      Store.save(); renderJournal();
-    }
-  });
-
-  /* ================= SIGNALE ================= */
-  function fillSignalPick() {
-    const sel = $('#sigPick');
-    const cur = sel.value;
-    const items = [...positions().filter(p => p.qty > 0), ...S.watchlist].filter(i => i.assetClass !== 'derivative');
-    const seen = new Set();
-    sel.innerHTML = '<option value="">– manuell eingeben –</option>' + items.filter(i => {
-      const k = Store.posKey(i); if (seen.has(k)) return false; seen.add(k); return true;
-    }).map(i => `<option value="${esc(Store.posKey(i))}">${esc(i.symbol)} · ${CLASS_LABEL[i.assetClass]} · ${i.currency}${i.exchange ? ' · ' + esc(i.exchange) : ''}</option>`).join('');
-    sel.value = cur;
-  }
-
-  $('#sigPick').addEventListener('change', e => {
-    if (!e.target.value) return;
-    const [cl, sym, ex, ccy] = e.target.value.split('|');
-    $('#sigClass').value = cl; $('#sigSymbol').value = sym; $('#sigExchange').value = ex; $('#sigCcy').value = ccy;
-  });
-
-  $('#formSignal').addEventListener('submit', e => {
-    e.preventDefault();
-    runAnalysis({
-      assetClass: $('#sigClass').value, symbol: $('#sigSymbol').value.trim().toUpperCase(),
-      exchange: $('#sigExchange').value.trim().toUpperCase(), currency: $('#sigCcy').value
-    });
-  });
-
-  async function runAnalysis(item) {
-    if (!item) return;
-    $('#sigClass').value = item.assetClass; $('#sigSymbol').value = item.symbol;
-    $('#sigExchange').value = item.exchange || ''; $('#sigCcy').value = item.currency;
-    const btn = $('#formSignal button[type=submit]');
-    btn.disabled = true; btn.textContent = 'Lade …';
     try {
-      const closes = await Api.getHistory(item);
-      const a = Indicators.analyze(closes, item.assetClass === 'crypto');
-      lastAnalysis = { item, a };
-      renderAnalysis();
+      await loadData();
+      initViewer();
     } catch (e) {
-      toast(`Analyse ${item.symbol}: ${e.message}`, 'err');
-    } finally {
-      btn.disabled = false; btn.textContent = 'Analysieren';
+      console.error(e);
+      $("loading").innerHTML = `<p>Fehler beim Start: ${e.message}.<br>Unterstützt dein Browser WebGL?</p>`;
+      return;
     }
-  }
-
-  function renderAnalysis() {
-    const { item, a } = lastAnalysis;
-    $('#sigResult').classList.remove('hidden');
-    const meter = a.signals.map(s => `<span class="${s.score > 0 ? 'on-up' : s.score < 0 ? 'on-down' : ''}" title="${esc(s.name)}"></span>`).join('');
-    $('#sigVerdict').innerHTML = `
-      <span class="v-title">${esc(item.symbol)} · ${CLASS_LABEL[item.assetClass]} · ${num(a.price)} ${item.currency}</span>
-      <span class="v-main ${a.cls}">${a.verdict}</span>
-      <div class="score-meter">${meter}</div>
-      <span class="v-score">Score <b class="${a.cls}">${a.score > 0 ? '+' : ''}${a.score}</b> von ±${a.maxScore} · ${a.signals.filter(s => s.score > 0).length} positiv, ${a.signals.filter(s => s.score < 0).length} negativ, ${a.signals.filter(s => s.score === 0).length} neutral</span>
-      <p class="muted small">${verdictText(a)}</p>`;
-    const st = a.stats;
-    const rows = [
-      ['Letzter Kurs', `${num(a.price)} ${item.currency}`],
-      ['Hoch / Tief (Periode)', `${num(st.hi)} / ${num(st.lo)}`],
-      ['Abstand zum Hoch', pct(st.fromHi * 100)],
-      ['Rendite (Periode)', pct(st.ret1y * 100)],
-      ['Volatilität p.a. (30 T.)', st.vol ? nf(1).format(st.vol.annual * 100) + ' %' : '–'],
-      ['Typische Tagesschwankung', st.vol ? '± ' + nf(2).format(st.vol.daily * 100) + ' %' : '–'],
-      ['Stop-Vorschlag (volatilitätsbasiert)', st.stop ? `${num(st.stop)} (${pct((st.stop / a.price - 1) * 100)})` : '–']
-    ];
-    $('#sigStats tbody').innerHTML = rows.map(r => `<tr><td class="muted">${r[0]}</td><td class="num">${r[1]}</td></tr>`).join('');
-    $('#sigIndicators tbody').innerHTML = a.signals.map(s => `<tr>
-      <td>${esc(s.name)}</td><td>${esc(s.value)}</td>
-      <td><span class="badge ${s.score > 0 ? 'buy' : s.score < 0 ? 'sell' : ''}">${s.score > 0 ? 'Kauf' : s.score < 0 ? 'Verkauf' : 'Neutral'}</span></td>
-      <td class="wrap muted small">${esc(s.text)}</td></tr>`).join('');
-    drawCharts();
-  }
-
-  function verdictText(a) {
-    const trendUp = a.signals[0] && a.signals[0].score > 0;
-    if (a.score >= 3) return 'Mehrere Indikatoren bestätigen sich gegenseitig. Einstieg nur mit festem Stop-Loss und passender Positionsgrösse.';
-    if (a.score <= -3) return 'Die Mehrheit der Indikatoren ist negativ. Bestehende Positionen prüfen (Stop nachziehen oder Teilverkauf). Neue Käufe eher abwarten.';
-    if (trendUp) return 'Gemischtes Bild in einem übergeordneten Aufwärtstrend. Rücksetzer an Unterstützungen können Einstiegschancen bieten.';
-    return 'Gemischtes Bild ohne klare Richtung. Abwarten, bis sich Trend und Momentum bestätigen.';
-  }
-
-  function drawCharts() {
-    if (!lastAnalysis || !$('#tab-signale').classList.contains('active')) return;
-    Charts.priceChart($('#chartPrice'), lastAnalysis.a.series);
-    Charts.rsiChart($('#chartRsi'), lastAnalysis.a.series.rsi);
-  }
-  window.addEventListener('resize', () => { clearTimeout(drawCharts.t); drawCharts.t = setTimeout(drawCharts, 150); });
-
-  $('#btnSigToCalc').addEventListener('click', () => {
-    if (!lastAnalysis) return;
-    const { item, a } = lastAnalysis;
-    const f = $('#formCalc');
-    f.ccy.value = item.currency;
-    f.fx.value = round(Api.rateToBase(item.currency, fx) ?? 1, 6);
-    f.entry.value = round(a.price, 6);
-    if (a.stats.stop) f.stop.value = round(a.stats.stop, 6);
-    if (a.stats.stop) f.target.value = round(a.price + 2 * (a.price - a.stats.stop), 6);
-    f.fraction.checked = item.assetClass === 'crypto';
-    f.direction.value = 'long';
-    showTab('rechner');
-    calc();
-  });
-  const round = (v, d) => +(+v).toPrecision(d);
-
-  /* ================= POSITIONSRECHNER ================= */
-  function calc() {
-    const f = $('#formCalc');
-    const v = n => parseFloat(f[n].value);
-    const acc = v('account'), riskPct = v('riskPct'), fxr = v('fx') || 1, entry = v('entry'), stop = v('stop'),
-      target = v('target'), fees = v('fees') || 0, mult = v('mult') || 1, maxPct = v('maxPct');
-    const long = f.direction.value === 'long';
-    const ccy = f.ccy.value, B = base();
-    const out = $('#calcOut');
-    if (!(entry > 0) || !(stop > 0) || !(acc > 0)) { out.innerHTML = '<p class="muted">Gib Kontogrösse, Einstiegskurs und Stop-Loss ein.</p>'; return; }
-    if (long ? stop >= entry : stop <= entry) {
-      out.innerHTML = `<p class="warn">Der Stop-Loss muss bei ${long ? 'Long' : 'Short'} ${long ? 'unter' : 'über'} dem Einstiegskurs liegen.</p>`; return;
+    renderRegions();
+    bindUi();
+    flyHome(true);
+    $("loading").classList.add("hidden");
+    await computeOffset();
+    renderList();
+    renderPlanner();
+    // Link-Parameter
+    const q = new URLSearchParams(location.search);
+    if (q.get("tour")) {
+      const parts = q.get("tour").split(",").map((x) => ({ id: x.replace(/-r$/, ""), rev: /-r$/.test(x) })).filter((p) => state.byId[p.id]);
+      if (parts.length) { state.plan = parts; renderPlanner(); showTab("planner"); startDrive(parts, "auto", 0, false); }
+    } else if (q.get("strecke") && state.byId[q.get("strecke")]) {
+      showDetail(q.get("strecke"), true);
+      if (q.get("fahrt") !== null) startDrive([{ id: q.get("strecke"), rev: false }], "auto", 0, false);
     }
-    const riskBudget = acc * (riskPct / 100);
-    const riskPerUnit = Math.abs(entry - stop) * mult * fxr;
-    const roundQ = q => (f.fraction.checked ? Math.floor(q * 1e6) / 1e6 : Math.floor(q));
-    let qty = roundQ(Math.max(0, riskBudget - 2 * fees) / riskPerUnit);
-    let limited = false;
-    if (maxPct > 0) {
-      const maxQty = roundQ((acc * maxPct / 100) / (entry * mult * fxr));
-      if (maxQty < qty) { qty = maxQty; limited = true; }
-    }
-    const invest = qty * entry * mult * fxr;
-    const riskEff = qty * riskPerUnit + 2 * fees;
-    const warns = [];
-    let reward = null, crv = null;
-    if (target > 0) {
-      if (long ? target <= entry : target >= entry) warns.push('Das Kursziel liegt auf der falschen Seite des Einstiegs.');
-      else { reward = qty * Math.abs(target - entry) * mult * fxr - 2 * fees; crv = riskEff > 0 ? reward / riskEff : null; }
-    }
-    const be = qty > 0 ? entry + (long ? 1 : -1) * (2 * fees) / (qty * mult * fxr) : null;
-    if (qty <= 0) warns.push('Mit diesem Risiko-Budget ist keine Position möglich: Stop zu weit, Gebühren zu hoch oder Konto zu klein.');
-    if (limited) warns.push(`Menge durch den max. Positionsanteil von ${maxPct} % begrenzt.`);
-    if (crv != null && crv < 2) warns.push(`CRV ${nf(2).format(crv)} liegt unter 2:1. Lohnt sich der Trade?`);
-    if (invest > acc && mult === 1) warns.push('Investition übersteigt die Kontogrösse (Hebel/Marge nötig).');
-    if (riskPct > 2) warns.push('Risiko über 2 % pro Trade ist aggressiv.');
-    const minWin = crv != null && crv > 0 ? 1 / (1 + crv) * 100 : null;
-
-    out.innerHTML = `<dl>
-      <dt>Positionsgrösse</dt><dd class="big">${qtyFmt(qty)} ${mult !== 1 ? 'Kontrakte' : 'Stück'}</dd>
-      <dt>Investition</dt><dd>${money(invest, B)} <span class="muted small">(${nf(1).format(invest / acc * 100)} % vom Konto)</span></dd>
-      <dt>Investition in Titelwährung</dt><dd>${money(qty * entry * mult, ccy)}</dd>
-      <dt>Risiko-Budget (${nf(2).format(riskPct)} %)</dt><dd>${money(riskBudget, B)}</dd>
-      <dt>Effektives Risiko inkl. Gebühren</dt><dd class="down">${money(riskEff, B)}</dd>
-      <dt>Abstand Stop</dt><dd>${pct((stop / entry - 1) * 100)}</dd>
-      ${reward != null ? `<dt>Potenzieller Gewinn netto</dt><dd class="up">${money(reward, B)}</dd>
-      <dt>Chance-Risiko-Verhältnis</dt><dd>${nf(2).format(crv)} : 1</dd>
-      <dt>Nötige Trefferquote (Break-even)</dt><dd>${nf(0).format(minWin)} %</dd>` : ''}
-      <dt>Break-even-Kurs inkl. Gebühren</dt><dd>${num(be)} ${ccy}</dd>
-    </dl>${warns.map(w => `<p class="warn">⚠ ${esc(w)}</p>`).join('')}`;
+    window.__pf = state; // für Tests
   }
-  $('#formCalc').addEventListener('input', calc);
-  $('#calcCcy').addEventListener('change', e => {
-    const r = Api.rateToBase(e.target.value, fx);
-    if (r != null) $('#formCalc').fx.value = round(r, 6);
-    calc();
-  });
-
-  /* ================= JOURNAL ================= */
-  let editTradeId = null;
-  function openTrade(t) {
-    const f = $('#formTrade');
-    f.reset();
-    editTradeId = t ? t.id : null;
-    f.date.value = today();
-    f.currency.value = 'CHF';
-    if (t) for (const k of ['date', 'exitDate', 'symbol', 'direction', 'currency', 'qty', 'entry', 'exit', 'stop', 'fees', 'setup', 'emotion', 'reason']) if (t[k] != null) f[k].value = t[k];
-    $('#dlgTrade').showModal();
-  }
-  $('#formTrade').addEventListener('submit', e => {
-    if (e.submitter && e.submitter.value === 'cancel') return;
-    const f = e.target;
-    const t = { id: editTradeId || Store.uid() };
-    for (const k of ['date', 'exitDate', 'direction', 'currency', 'setup', 'emotion', 'reason']) t[k] = f[k].value;
-    t.symbol = f.symbol.value.trim().toUpperCase();
-    for (const k of ['qty', 'entry', 'exit', 'stop', 'fees']) t[k] = f[k].value === '' ? null : parseFloat(f[k].value);
-    const i = S.journal.findIndex(x => x.id === t.id);
-    if (i >= 0) S.journal[i] = t; else S.journal.push(t);
-    Store.save();
-    renderJournal();
-  });
-
-  function tradePL(t) {
-    if (t.exit == null) return null;
-    return (t.exit - t.entry) * t.qty * (t.direction === 'short' ? -1 : 1) - (t.fees || 0);
-  }
-  function tradeR(t, pl) {
-    if (pl == null || t.stop == null) return null;
-    const risk = Math.abs(t.entry - t.stop) * t.qty;
-    return risk > 0 ? pl / risk : null;
-  }
-
-  function renderJournal() {
-    const rows = [...S.journal].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-    $('#emptyJournal').classList.toggle('hidden', rows.length > 0);
-    $('#tblJournal tbody').innerHTML = rows.map(t => {
-      const pl = tradePL(t), r = tradeR(t, pl);
-      return `<tr>
-        <td>${esc(t.date)}${t.exitDate ? `<span class="sub">bis ${esc(t.exitDate)}</span>` : ''}</td>
-        <td class="sym">${esc(t.symbol)}</td>
-        <td><span class="badge ${t.direction === 'long' ? 'buy' : 'sell'}">${t.direction === 'long' ? 'Long' : 'Short'}</span></td>
-        <td class="num">${num(t.entry)}</td>
-        <td class="num">${t.exit == null ? '<span class="badge">offen</span>' : num(t.exit)}</td>
-        <td class="num">${qtyFmt(t.qty)}</td>
-        <td class="num ${cls(pl)}">${signed(pl, t.currency)}</td>
-        <td class="num ${cls(r)}">${r == null ? '–' : (r > 0 ? '+' : '') + nf(2).format(r) + ' R'}</td>
-        <td class="wrap small">${esc(t.setup)} · <span class="muted">${esc(t.emotion)}</span>${t.reason ? `<span class="sub">${esc(t.reason)}</span>` : ''}</td>
-        <td><div class="row-actions"><button class="icon-btn" data-j-edit="${t.id}" title="Bearbeiten / Ausstieg erfassen">✎</button><button class="icon-btn" data-j-del="${t.id}" title="Löschen">🗑</button></div></td>
-      </tr>`;
-    }).join('');
-
-    const closed = S.journal.map(t => ({ t, pl: tradePL(t) })).filter(x => x.pl != null)
-      .map(x => ({ ...x, plB: Api.toBase(x.pl, x.t.currency, fx), r: tradeR(x.t, x.pl) }));
-    const wins = closed.filter(x => x.pl > 0), losses = closed.filter(x => x.pl <= 0);
-    const sum = a => a.reduce((s, x) => s + (x.plB ?? 0), 0);
-    const gw = sum(wins), gl = Math.abs(sum(losses));
-    const rs = closed.filter(x => x.r != null);
-    const B = base();
-    const kpi = (l, v, sub = '') => `<div class="kpi"><span class="kpi-label">${l}</span><span class="kpi-value">${v}</span>${sub ? `<span class="kpi-sub">${sub}</span>` : ''}</div>`;
-    const total = gw - gl;
-    $('#jKpis').innerHTML = [
-      kpi('Abgeschlossene Trades', closed.length, `${S.journal.length - closed.length} offen`),
-      kpi('Trefferquote', closed.length ? nf(0).format(wins.length / closed.length * 100) + ' %' : '–', `${wins.length} Gewinner / ${losses.length} Verlierer`),
-      kpi('Profit-Faktor', gl > 0 ? nf(2).format(gw / gl) : (gw > 0 ? '∞' : '–'), 'Bruttogewinn ÷ Bruttoverlust'),
-      kpi('Ø Gewinn / Ø Verlust', `${wins.length ? num(gw / wins.length, 0) : '–'} / ${losses.length ? num(gl / losses.length, 0) : '–'}`, B),
-      kpi('Erwartungswert / Trade', closed.length ? `<span class="${cls(total)}">${signed(total / closed.length, B, 0)}</span>` : '–', rs.length ? `Ø ${nf(2).format(rs.reduce((s, x) => s + x.r, 0) / rs.length)} R` : ''),
-      kpi('Total G/V', `<span class="${cls(total)}">${signed(total, B, 0)}</span>`)
-    ].join('');
-  }
-
-  /* ================= EINSTELLUNGEN & DATEN ================= */
-  function renderSettings() {
-    const f = $('#formSettings');
-    f.baseCcy.value = S.settings.baseCcy;
-    f.twelveKey.value = S.settings.twelveKey;
-    f.autoRefresh.value = S.settings.autoRefresh;
-    $('#fxManual').innerHTML = Store.CURRENCIES.filter(c => c !== base()).slice(0, 4)
-      .map(c => `<label>1 ${c} = x ${base()} <input type="number" step="any" name="fx_${c}" value="${esc(S.settings.fxManual[c] ?? '')}"></label>`).join('');
-  }
-
-  $('#formSettings').addEventListener('submit', async e => {
-    e.preventDefault();
-    const f = e.target;
-    const baseChanged = f.baseCcy.value !== S.settings.baseCcy;
-    S.settings.baseCcy = f.baseCcy.value;
-    S.settings.twelveKey = f.twelveKey.value.trim();
-    S.settings.autoRefresh = f.autoRefresh.value;
-    $$('#fxManual input').forEach(i => { S.settings.fxManual[i.name.slice(3)] = i.value; });
-    if (baseChanged) S.settings.fxManual = {};
-    Store.save();
-    fillCcySelects(); renderSettings(); setupAutoRefresh();
-    toast('Einstellungen gespeichert', 'ok');
-    await refreshAll(true);
-    renderFxTable(); renderJournal();
-  });
-
-  function renderFxTable() {
-    const shown = Store.CURRENCIES.filter(c => c !== base());
-    $('#tblFx tbody').innerHTML = shown.map(c => {
-      const r = Api.rateToBase(c, fx);
-      return `<tr><td>1 ${c}</td><td class="num">${r == null ? '–' : num(r, 4) + ' ' + base()}</td></tr>`;
-    }).join('') + `<tr><td class="muted small" colspan="2">Quelle: ${esc(fx.source || '–')}${fx.date ? ' · ' + esc(fx.date) : ''}</td></tr>`;
-  }
-
-  function download(name, content, type) {
-    const blob = new Blob([content], { type });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = name;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  }
-  const csvCell = v => { const s = String(v ?? ''); return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-  const toCsv = (head, rows) => '﻿' + [head, ...rows].map(r => r.map(csvCell).join(';')).join('\r\n');
-
-  $('#btnExportJson').addEventListener('click', () => {
-    const data = { ...S, settings: { ...S.settings, twelveKey: '' }, exportedAt: new Date().toISOString() };
-    download(`exchange-sicherung-${today()}.json`, JSON.stringify(data, null, 2), 'application/json');
-  });
-  $('#btnExportCsv').addEventListener('click', () => {
-    const rows = [...S.transactions].sort((a, b) => a.date.localeCompare(b.date))
-      .map(t => [t.date, t.type === 'buy' ? 'Kauf' : 'Verkauf', CLASS_LABEL[t.assetClass], t.symbol, t.name, t.exchange, t.currency, t.qty, t.price, t.fees, t.note]);
-    download(`exchange-transaktionen-${today()}.csv`, toCsv(['Datum', 'Typ', 'Klasse', 'Symbol', 'Name', 'Börse', 'Währung', 'Menge', 'Kurs', 'Gebühren', 'Notiz'], rows), 'text/csv');
-  });
-  $('#btnExportJournalCsv').addEventListener('click', () => {
-    const rows = S.journal.map(t => { const pl = tradePL(t); return [t.date, t.exitDate, t.symbol, t.direction, t.currency, t.qty, t.entry, t.exit, t.stop, t.fees, pl == null ? '' : pl.toFixed(2), t.setup, t.emotion, t.reason]; });
-    download(`exchange-journal-${today()}.csv`, toCsv(['Einstieg', 'Ausstieg', 'Symbol', 'Richtung', 'Währung', 'Menge', 'Einstiegskurs', 'Ausstiegskurs', 'Stop', 'Gebühren', 'G/V', 'Setup', 'Emotion', 'Begründung'], rows), 'text/csv');
-  });
-  $('#fileImport').addEventListener('change', async e => {
-    const file = e.target.files[0];
-    if (!file) return;
-    try {
-      const data = JSON.parse(await file.text());
-      if (!Array.isArray(data.transactions)) throw new Error('Keine gültige EXChange-Sicherung');
-      if (!confirm(`Sicherung mit ${data.transactions.length} Transaktionen und ${(data.journal || []).length} Journal-Einträgen laden? Aktuelle Daten werden ersetzt.`)) return;
-      const key = S.settings.twelveKey;
-      const d = Store.defaults();
-      for (const k of Object.keys(d)) S[k] = data[k] ?? d[k];
-      S.settings = { ...d.settings, ...(data.settings || {}) };
-      if (!S.settings.twelveKey) S.settings.twelveKey = key;
-      Store.save();
-      location.reload();
-    } catch (err) {
-      toast('Import fehlgeschlagen: ' + err.message, 'err');
-    } finally { e.target.value = ''; }
-  });
-  $('#btnReset').addEventListener('click', () => {
-    if (!confirm('Wirklich ALLE Daten (Transaktionen, Watchlist, Journal, Einstellungen) löschen? Vorher eine Sicherung exportieren!')) return;
-    localStorage.removeItem(Store.KEY);
-    Api.clearCache();
-    location.reload();
-  });
-
-  /* ---------- Start ---------- */
-  $('#btnAddTx').addEventListener('click', () => openTx());
-  $('#btnAddWatch').addEventListener('click', () => openWatch());
-  $('#btnAddTrade').addEventListener('click', () => openTrade());
-  $('#btnRefresh').addEventListener('click', () => {
-    if (window.Sim && Sim.isActive()) Sim.refresh(); else refreshAll(true);
-  });
-  window.addEventListener('td-wait', e => {
-    const el = $('#lastUpdate');
-    if (e.detail > 0) { if (!el.dataset.lbl) el.dataset.lbl = el.textContent; el.textContent = `⏳ Twelve-Data-Limit: weiter in ${e.detail} s`; }
-    else if (el.dataset.lbl) { el.textContent = el.dataset.lbl; delete el.dataset.lbl; }
-  });
-  window.App = { analyze: item => { showTab('signale'); runAnalysis(item); }, showTab };
-
-  initTabs();
-  fillCcySelects();
-  renderSettings();
-  renderPortfolio();
-  renderJournal();
-  calc();
-  setupAutoRefresh();
-  refreshAll(false);
+  main();
 })();
