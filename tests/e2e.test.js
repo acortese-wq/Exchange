@@ -29,6 +29,7 @@ test("App im Browser: Übersicht, Detail, Fahrt, Planen, GPX, Navigation ohne Fe
   const errors = [];
   try {
     const page = await browser.newPage({ viewport: { width: 1300, height: 800 } });
+    await page.addInitScript(() => { window.PF_TODAY = "2026-07-15"; }); // Sommer: keine Wintersperren
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("console", (m) => { if (m.type() === "error" && !/Failed to load resource|tile|Tile|imagery/i.test(m.text())) errors.push(m.text()); });
     if (process.env.CESIUM_DIR) {
@@ -109,7 +110,7 @@ test("App im Browser: Übersicht, Detail, Fahrt, Planen, GPX, Navigation ohne Fe
     assert.ok(round > 100 && round < 200, `Rundtour ${round} km`);
     // drei deutlich verschiedene Strecken zur Auswahl (A/B/C)
     assert.equal(await page.locator("#planResult [data-var]").count(), 3);
-    await page.click('#planResult [data-var="1"]');
+    await page.evaluate(() => document.querySelector('#planResult [data-var="1"]').click()); // Ergebnis wird beim Höhenladen neu gezeichnet
     assert.equal(await page.evaluate(() => window.__pf.planner.variantIdx), 1);
 
     // Start gesetzt → Vorschläge (1½ h, Halbtag, Tagestour, Pässe-Jagd) und Klassiker in der Nähe
@@ -135,6 +136,7 @@ test("Handy-Layout: Bottom-Sheet und Tab-Leiste bedienbar, Pässe verbinden", { 
   try {
     const ctx = await browser.newContext({ ...devices["iPhone 13"] });
     const page = await ctx.newPage();
+    await page.addInitScript(() => { window.PF_TODAY = "2026-07-15"; }); // Sommer: keine Wintersperren
     page.on("pageerror", (e) => errors.push(e.message));
     if (process.env.CESIUM_DIR) {
       await page.route(/cdn\.jsdelivr\.net\/npm\/cesium@[^/]+\/Build\/Cesium\/(.*)/, (route) => {
@@ -185,6 +187,7 @@ test("Standort freigegeben: Runden in «Entdecken», Pause, Richtung, ohne Grenz
   try {
     const ctx = await browser.newContext({ ...devices["iPhone 13"], permissions: ["geolocation"], geolocation: { longitude: 9.532, latitude: 46.849 } });
     const page = await ctx.newPage();
+    await page.addInitScript(() => { window.PF_TODAY = "2026-07-15"; }); // Sommer: keine Wintersperren
     page.on("pageerror", (e) => errors.push(e.message));
     if (process.env.CESIUM_DIR) {
       await page.route(/cdn\.jsdelivr\.net\/npm\/cesium@[^/]+\/Build\/Cesium\/(.*)/, (route) => {
@@ -252,6 +255,7 @@ test("Ziel-Runde (Tamins ⇄ Poschiavo, hin Julier, zurück Splügen) und gewäh
   try {
     const ctx = await browser.newContext({ ...devices["iPhone SE"] });
     const page = await ctx.newPage();
+    await page.addInitScript(() => { window.PF_TODAY = "2026-07-15"; }); // Sommer: keine Wintersperren
     page.on("pageerror", (e) => errors.push(e.message));
     if (process.env.CESIUM_DIR) {
       await page.route(/cdn\.jsdelivr\.net\/npm\/cesium@[^/]+\/Build\/Cesium\/(.*)/, (route) => {
@@ -293,6 +297,57 @@ test("Ziel-Runde (Tamins ⇄ Poschiavo, hin Julier, zurück Splügen) und gewäh
     assert.match(st.name, /Arosa/); assert.match(st.name, /Tschiertschen/); assert.match(st.name, /Brambrüesch/);
     assert.ok(st.km > 60 && st.km < 140, `${st.km} km`);
     assert.ok(st.cpk > 350, `Kurvigkeit ${st.cpk}`);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+    srv.close();
+  }
+});
+
+test("Wintersperren (11. Dezember): gesperrte Pässe gemieden, Hinweis bei gewähltem Pass, Mindesthöhe", { timeout: 360000 }, async () => {
+  const { chromium, devices } = require("playwright");
+  const srv = await serve();
+  const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
+  const errors = [];
+  try {
+    const ctx = await browser.newContext({ ...devices["iPhone SE"] });
+    const page = await ctx.newPage();
+    await page.addInitScript(() => { window.PF_TODAY = "2026-12-11"; });
+    page.on("pageerror", (e) => errors.push(e.message));
+    if (process.env.CESIUM_DIR) {
+      await page.route(/cdn\.jsdelivr\.net\/npm\/cesium@[^/]+\/Build\/Cesium\/(.*)/, (route) => {
+        const rel = route.request().url().replace(/.*\/Build\/Cesium\//, "").split("?")[0];
+        const f = path.join(process.env.CESIUM_DIR, rel);
+        return fs.existsSync(f) ? route.fulfill({ path: f }) : route.fulfill({ status: 404 });
+      });
+    }
+    await page.goto(`http://localhost:${srv.address().port}/`);
+    await page.waitForFunction(() => window.__pf && document.querySelectorAll(".card").length > 0, null, { timeout: 120000 });
+    // Strecken-Liste: Albula mit Schneeflocke, Julier (ganzjährig) ohne
+    const snow = await page.evaluate(() => ({ albula: /❄/.test(document.querySelector('.card[data-id="albula"]').textContent), julier: /❄/.test(document.querySelector('.card[data-id="julier"]').textContent) }));
+    assert.ok(snow.albula && !snow.julier, JSON.stringify(snow));
+    await page.click('.tab[data-tab="planner"]');
+    assert.match(await page.textContent("#winterInfo"), /gesperrt: \d+ Pässe/);
+    // Ziel-Runde automatisch: keine gesperrten Pässe
+    await page.click('#planMode [data-mode="ziel"]');
+    await page.evaluate(() => {
+      const a = window.__pf.actions;
+      a.setPoint(0, { lon: 9.3995, lat: 46.8236, name: "Tamins" });
+      a.setPoint(1, { lon: 10.0597, lat: 46.3247, name: "Poschiavo" });
+    });
+    await page.waitForFunction(() => { const p = window.__pf.planner; return p.result && /Ziel-Runde/.test(p.result.name); }, null, { timeout: 120000 });
+    let note = await page.evaluate(() => (document.querySelector("#planResult .note.winter") || {}).textContent || "");
+    assert.equal(note, "", `automatische Runde über gesperrten Pass: ${note}`);
+    // ausdrücklich über den Splügen: wird gefahren, aber mit Hinweis
+    await page.waitForFunction(() => document.querySelector('#backList [data-back="spluegen"]'), null, { timeout: 30000 });
+    assert.match(await page.textContent('#backList [data-back="spluegen"]'), /❄/);
+    await page.click('#backList [data-back="spluegen"]');
+    await page.waitForFunction(() => { const p = window.__pf.planner; return p.result && p.back[0] === "spluegen" && document.querySelector("#planResult .note.winter"); }, null, { timeout: 120000 });
+    note = await page.textContent("#planResult .note.winter");
+    assert.match(note, /Splügen/);
+    // Mindesthöhe
+    await page.evaluate(() => document.querySelector('#minHSeg [data-h="2000"]').click());
+    assert.equal(await page.evaluate(() => window.__pf.planner.minH), 2000);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

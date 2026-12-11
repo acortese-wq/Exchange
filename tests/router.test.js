@@ -177,7 +177,7 @@ test("Alle Strecken verbunden: Netz ist eine einzige Komponente, jede Strecke/To
   global.window = global.window || {};
   require("../js/passinfo.js");
   const SM = window.PFInfo.summits;
-  for (const id of ["wolfgang", "kunkels", "luzisteig", "wildhaus", "schwaegalp", "pragel", "ceneri", "neggia", "piller", "hahntennjoch", "kaunertal", "sanmarco"]) {
+  for (const id of ["wolfgang", "kunkels", "luzisteig", "wildhaus", "schwaegalp", "pragel", "ceneri", "neggia", "piller", "hahntennjoch", "kaunertal", "sanmarco", "ibergeregg", "sattelegg", "etzel", "raten", "hulftegg", "presolana"]) {
     assert.ok(SM.some((x) => x.id === id), `Pass ${id} fehlt`);
   }
   const own = new Set(routes.concat(tours).map((r) => r.id)); // Pässe mit eigener 3D-Strecke: Passhöhe kommt aus der Strecke
@@ -192,4 +192,23 @@ test("Alle Strecken verbunden: Netz ist eine einzige Komponente, jede Strecke/To
     assert.ok(s.d < 150, `Punkt ${p} ${s.d.toFixed(0)} m vom Netz`);
     assert.ok(net.route([CHUR, p], "curvy"));
   }
+});
+
+test("Wintersperren: Sperrzeiten aus dem Steckbrief, gesperrter Pass wird umfahren", () => {
+  global.window = global.window || {};
+  require("../js/passinfo.js");
+  const I = window.PFInfo;
+  assert.ok(I.closedOn("Wintersperre ca. Nov – Mai", new Date("2026-12-11")));
+  assert.ok(!I.closedOn("Wintersperre ca. Nov – Mai", new Date("2026-07-01")));
+  assert.ok(I.closedOn("fahrbar ca. Juni – Oktober (Albula)", new Date("2026-11-02")));
+  assert.ok(!I.closedOn("ganzjährig offen", new Date("2026-01-10")));
+  const n2 = new P.Network(require("../data/network.json"));
+  const SPL = [9.3304, 46.5054], A = [9.43, 46.66], B = [9.36, 46.32];
+  const free = n2.route([A, B], "curvy");
+  assert.ok(n2.setClosed([SPL]) > 0);
+  const winter = n2.route([A, B], "curvy");
+  const near = (r) => Math.min(...r.coords.map((c) => P.dist(c[0], c[1], SPL[0], SPL[1])));
+  assert.ok(near(free) < 300 && near(winter) > 3000, `${near(free)} / ${near(winter)}`);
+  n2.setClosed([]);
+  assert.ok(near(n2.route([A, B], "curvy")) < 300);
 });

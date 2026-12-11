@@ -56,6 +56,7 @@ window.PFInfo = {
     runde_pragel: { region: "TOUR", pass: "Klausen · Pragel", height: 1948, winter: "fahrbar ca. Juni – Oktober (Klausen, Pragel)", notes: ["Pragel sehr schmal, am Wochenende Fahrbeschränkungen – Signalisation beachten", "Axenstrasse: Galerien am Urnersee"] },
     runde_tirol: { region: "TOUR", pass: "Piller · Hahntennjoch · Flexen", height: 1894, winter: "fahrbar ca. Juni – Oktober (Hahntennjoch)", notes: ["Hahntennjoch: Fahrverbot für laute Motorräder (Standgeräusch über 95 dB)", "Ausweis mitnehmen (Grenze Österreich)"] },
     runde_kunkels: { region: "TOUR", pass: "Kunkels · St. Luzisteig", height: 1357, winter: "fahrbar ca. Mai – Oktober (Kunkels)", notes: ["Kunkelspass: schmal, teils einspurig – Nordseite nach Vättis teils Naturbelag, darum hin und zurück ab Tamins", "Taminaschlucht bei Pfäfers (Altes Bad)", "Ausweis mitnehmen (Liechtenstein)"] },
+    runde_schwyz: { region: "TOUR", pass: "Ibergeregg · Sattelegg · Etzel · Raten", height: 1406, winter: "meist ganzjährig fahrbar", notes: ["Einsiedeln: Kloster für die Pause", "Sattelegg und Wägital: schmal, am Wochenende viele Töffs"] },
     runde_bergell: { region: "TOUR", pass: "Maloja · Soglio", height: 1815, winter: "ganzjährig fahrbar", notes: ["Maloja-Kehren", "Soglio: schmale Zufahrt, oben parkieren"] },
   },
   // Pässe ohne eigene 3D-Strecke: als Zwischenziel, für «Pässe verbinden» und «Pässe sammeln» (Strassen Ausland: Overture Maps / OSM)
@@ -95,6 +96,12 @@ window.PFInfo = {
     { id: "norbertshoehe",  region: "AT", pass: "Norbertshöhe", height: 1405, lon: 10.50143, lat: 46.88633, winter: "ganzjährig offen", notes: ["Nauders – Martina (CH), enge Kehren ins Inntal", "Kurzer Grenzpass Österreich / Schweiz"] },
     { id: "sanmarco",  region: "IT", pass: "Passo San Marco", height: 1992, lon: 9.62607, lat: 46.04566, winter: "Wintersperre ca. Nov – Mai", notes: ["Veltlin (Morbegno) – Val Brembana", "Lange Kehrenfolge, wenig Verkehr"] },
     { id: "vivione",  region: "IT", pass: "Passo del Vivione", height: 1828, lon: 10.20628, lat: 46.03825, winter: "Wintersperre ca. Nov – Mai", notes: ["Sehr schmal, teils einspurig – Val Paisco – Schilpario", "Für Geübte"] },
+    { id: "ibergeregg", region: "CH", pass: "Ibergeregg", height: 1406, lon: 8.7332, lat: 47.01742, winter: "meist ganzjährig offen", notes: ["Schwyz – Oberiberg, Kehren über dem Talkessel Schwyz", "Blick auf die Mythen"] },
+    { id: "sattelegg", region: "CH", pass: "Sattelegg", height: 1190, lon: 8.84656, lat: 47.12737, winter: "meist ganzjährig offen", notes: ["Sihlsee (Euthal) – Wägital (Vorderthal) – Siebnen", "Schmale Bergstrasse, beliebt bei Töfffahrern"] },
+    { id: "etzel", region: "CH", pass: "Etzelpass", height: 950, lon: 8.77223, lat: 47.17344, winter: "ganzjährig offen", notes: ["Einsiedeln – Pfäffikon SZ, Blick auf den Zürichsee", "Gasthaus St. Meinrad auf der Passhöhe"] },
+    { id: "raten", region: "CH", pass: "Raten", height: 1077, lon: 8.66354, lat: 47.14182, winter: "ganzjährig offen", notes: ["Oberägeri – Biberbrugg", "Kurze, flüssige Verbindung Zug – Einsiedeln"] },
+    { id: "hulftegg", region: "CH", pass: "Hulftegg", height: 953, lon: 8.96677, lat: 47.36249, winter: "ganzjährig offen", notes: ["Toggenburg (Mühlrüti) – Tösstal (Steg)", "Kanton St. Gallen / Zürich"] },
+    { id: "presolana", region: "IT", pass: "Passo della Presolana", height: 1297, lon: 10.09402, lat: 45.92966, winter: "ganzjährig offen", notes: ["Val di Scalve – Castione della Presolana, unter der Presolana-Wand", "Gut kombinierbar mit dem Passo del Vivione"] },
   ],
   /* Kurvige Ziele (auch Sackgassen: hoch und wieder runter) – für «Kurven-Stich» im Planer */
   curvyEnds: [
@@ -120,3 +127,32 @@ window.PFInfo = {
     {id:  "malbun", name:  "Malbun (FL)", note:  "Triesenberg-Kehren ins Liechtensteiner Bergdorf", lon:  9.60941, lat:  47.10165},
   ],
 };
+
+/* Typische Wintersperren aus den Steckbrief-Texten («Wintersperre ca. Nov – Mai», «fahrbar ca. Juni – Oktober»).
+   Grobe Faustregel ohne Gewähr: in den Rand-Monaten gilt die Monatsmitte als Wechsel. Aktuelle Lage: alpen-paesse.ch / TCS. */
+(function (I) {
+  const MON = { jan: 1, feb: 2, mär: 3, mar: 3, apr: 4, mai: 5, jun: 6, jul: 7, aug: 8, sep: 9, okt: 10, nov: 11, dez: 12 };
+  const mon = (w) => MON[(w || "").toLowerCase().slice(0, 3)] || 0;
+  /* → { from, to } geschlossene Monate (inklusive) oder null = ganzjährig */
+  I.closure = function (text) {
+    if (!text || /ganzjährig|meist ganzjährig/i.test(text) && !/Wintersperre ca\./.test(text)) return null;
+    let m = text.match(/Wintersperre ca\.\s*([A-Za-zä]+)(?:\/([A-Za-zä]+))?\s*–\s*([A-Za-zä]+)(?:\/([A-Za-zä]+))?/);
+    if (m) { const f = mon(m[1]), t = mon(m[4] || m[3]); return f && t ? { from: f, to: t } : null; }
+    m = text.match(/fahrbar ca\.\s*([A-Za-zä]+)\s*–\s*([A-Za-zä]+)/);
+    if (m) { const a = mon(m[1]), b = mon(m[2]); return a && b ? { from: (b % 12) + 1, to: ((a + 10) % 12) + 1, full: true } : null; }
+    return null;
+  };
+  /* Ist ein Pass mit diesem Text am Datum d typischerweise gesperrt? */
+  I.closedOn = function (text, d) {
+    const c = I.closure(text);
+    if (!c) return false;
+    const m = d.getMonth() + 1, day = d.getDate();
+    const inside = (x) => (c.from <= c.to ? x > c.from && x < c.to : x > c.from || x < c.to);
+    if (inside(m)) return true;
+    if (c.full && (m === c.from || m === c.to)) return true;
+    if (m === c.from && m === c.to) return true;
+    if (m === c.from) return day >= 15;
+    if (m === c.to) return day < 15;
+    return false;
+  };
+})(window.PFInfo);

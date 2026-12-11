@@ -104,6 +104,10 @@ const W = {
   Tamins: [9.4069, 46.8297], Kunkelspass: [9.4116, 46.8562], Vättis: [9.4433, 46.9108], Pfäfers: [9.5017, 46.9878],
   "Bad Ragaz": [9.5025, 47.005], Maienfeld: [9.53, 47.0094], "St. Luzisteig": [9.5292, 47.0286], Balzers: [9.5003, 47.0667],
   Trübbach: [9.4789, 47.0717],
+  Ibergeregg: [8.7333, 47.0174], Oberiberg: [8.7797, 47.039], Unteriberg: [8.8036, 47.0597], Euthal: [8.8167, 47.0967],
+  Sattelegg: [8.8466, 47.1274], Vorderthal: [8.9017, 47.1217], Siebnen: [8.8986, 47.1747], Lachen: [8.8536, 47.1928],
+  "Pfäffikon SZ": [8.7781, 47.2014], Etzelpass: [8.7722, 47.1734], Einsiedeln: [8.7525, 47.1286], Biberbrugg: [8.7217, 47.1533],
+  Raten: [8.6637, 47.1418], Oberägeri: [8.6136, 47.1361], Sattel: [8.6361, 47.0822],
 };
 const wp = (...names) => names.map((n) => { if (!W[n]) throw new Error("Wegpunkt fehlt: " + n); return { name: n, lon: W[n][0], lat: W[n][1] }; });
 
@@ -152,6 +156,7 @@ const TOURS = [
   { id: "runde_pragel", tour: true, name: "Klausen–Pragel-Runde", desc: "Über den Klausen mit dem Urnerboden nach Altdorf, der Axenstrasse entlang nach Schwyz, durchs Muotathal über den schmalen Pragelpass und dem Klöntalersee entlang zurück nach Glarus.", w: wp("Glarus", "Linthal", "Klausenpass", "Altdorf", "Flüelen", "Brunnen", "Schwyz", "Muotathal", "Pragelpass", "Klöntalersee", "Netstal", "Glarus") },
   { id: "runde_tirol", tour: true, name: "Tiroler Pässe: Piller – Hahntennjoch – Flexen", desc: "Von Landeck über die Pillerhöhe ins Pitztal, nach Imst und über das steile Hahntennjoch ins Lechtal, via Warth und Lech über den Flexenpass nach St. Anton und zurück nach Landeck.", w: wp("Landeck", "Fliess", "Pillerhöhe", "Wenns", "Imst", "Hahntennjoch", "Elmen", "Steeg", "Warth", "Lech", "Zürs", "Flexenpass", "St. Anton", "Landeck") },
   { id: "runde_kunkels", tour: true, stich: true, name: "Kunkels – St. Luzisteig – Taminatal", desc: "Von Tamins die schmale Strasse hinauf auf den Kunkelspass und zurück, über Landquart und Maienfeld auf die St. Luzisteig nach Liechtenstein, durchs Rheintal nach Bad Ragaz und ins wilde Taminatal bis Vättis.", w: wp("Chur", "Tamins", "Kunkelspass", "Tamins", "Chur", "Landquart", "Maienfeld", "St. Luzisteig", "Balzers", "Trübbach", "Sargans", "Bad Ragaz", "Pfäfers", "Vättis", "Pfäfers", "Bad Ragaz", "Landquart", "Chur") },
+  { id: "runde_schwyz", tour: true, name: "Schwyzer Voralpen: Ibergeregg – Sattelegg – Etzel – Raten", desc: "Vier Voralpenpässe an einem Tag: von Schwyz über die Ibergeregg ins Ybrig, am Sihlsee vorbei über die Sattelegg ins Wägital, dem Zürichsee entlang und über den Etzel nach Einsiedeln, über den Raten nach Oberägeri und via Sattel zurück.", w: wp("Schwyz", "Ibergeregg", "Oberiberg", "Unteriberg", "Euthal", "Sattelegg", "Vorderthal", "Siebnen", "Lachen", "Pfäffikon SZ", "Etzelpass", "Einsiedeln", "Biberbrugg", "Raten", "Oberägeri", "Sattel", "Schwyz") },
 ];
 
 function waypointsAlong(coords, w) {

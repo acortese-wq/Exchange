@@ -228,6 +228,9 @@ body:not(.side-closed) .warn { left: calc(50% + var(--side-w) / 2); }
 .result .acts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 12px; }
 .result .acts .primary { grid-column: span 2; }
 .result .note { font-size: 12px; color: var(--warn); margin-top: 8px; }
+.result .note.winter { color: #9fd3ff; background: rgba(120,190,255,.08); border: 1px solid rgba(120,190,255,.25); border-radius: 10px; padding: 7px 9px; }
+.snow { color: #9fd3ff; white-space: nowrap; }
+.chip.closed { color: #9fd3ff; border-style: dashed; }
 .result .busy { font-size: 12px; color: var(--muted); margin-top: 8px; display: flex; align-items: center; gap: 8px; }
 .result .busy::before { content: ""; width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin 1s linear infinite; }
 .empty { text-align: center; color: var(--muted); padding: 30px 10px; font-size: 14px; line-height: 1.5; }

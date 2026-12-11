@@ -103,8 +103,11 @@
         </div>
         <div class="loop-only">
           <label class="toggle-row"><input type="checkbox" id="onlyCH"><span>🇨🇭 Ohne Grenzübertritt</span><small>nur Schweiz und Liechtenstein – kein Zoll, kein Ausweis</small></label>
+          <div class="dir-row"><span>⛰ Pässe ab</span>
+            <div class="seg small" id="minHSeg"><button data-h="0" class="active">alle</button><button data-h="1000">1000 m</button><button data-h="1500">1500 m</button><button data-h="2000">2000 m</button></div></div>
           <label class="toggle-row"><input type="checkbox" id="pauseOn"><span>☕ Pausenstopp einplanen</span><small>Passrestaurant, Hospiz, Café oder Gasthaus etwa zur Halbzeit – 15 bis 30 min eingerechnet</small></label>
         </div>
+        <label class="toggle-row"><input type="checkbox" id="winterOn" checked><span>❄ Wintersperren beachten</span><small id="winterInfo">typische Sperrzeiten der Pässe meiden</small></label>
       </details>
       <p class="hint" id="planHint">Tippe auf die Karte oder suche einen Ort, um den Start zu setzen.</p>
       <div id="roundSuggest"></div>

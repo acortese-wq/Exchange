@@ -73,8 +73,10 @@
       r.time = { moto: speedProf(r.coords, r.m, VEH.moto).total, cabrio: speedProf(r.coords, r.m, VEH.cabrio).total };
       if (!r.tour) {
         // Passhöhe = höchster Punkt der Strecke (Zwischenziel für die Pässe-Tour)
+        // – bei Auslandpässen mit Steckbrief-Koordinate: Streckenpunkt dort (z. B. Forcola: Strecke beginnt am höheren Bernina)
         let b = 0;
-        r.coords.forEach((c, i) => { if (c[2] > r.coords[b][2]) b = i; });
+        if (sm[r.id]) { let bd = Infinity; r.coords.forEach((c, i) => { const d = window.PFRouter.dist(c[0], c[1], sm[r.id].lon, sm[r.id].lat); if (d < bd) { bd = d; b = i; } }); }
+        else r.coords.forEach((c, i) => { if (c[2] > r.coords[b][2]) b = i; });
         r.summit = { id: r.id, name: info.pass || r.name, lon: r.coords[b][0], lat: r.coords[b][1] };
       }
       state.routes.push(r);
@@ -291,7 +293,7 @@
       return `<article class="card" data-id="${r.id}">
         <span class="region">${INFO.regions[r.region] || r.region}</span>
         <h3>${r.name} <span class="alt">${fmt(r.info.height)} m</span></h3>
-        <div class="ft">${r.from} → ${r.to}</div>
+        <div class="ft">${r.from} → ${r.to}${INFO.closedOn && INFO.closedOn(r.info.winter, today()) ? ` · <span class="snow">❄ jetzt meist gesperrt</span>` : ""}</div>
         <div class="badges">${badgeHtml(r)}</div>
         <div class="stats">
           <div><b>${fmt(r.m.lengthKm, 1)}</b>km</div>
@@ -423,12 +425,32 @@
   function allSummits() {
     if (summitCache) return summitCache;
     const own = state.routes.filter((r) => r.region !== "TOUR").map((r) => {
-      const t = r.coords[r.m.summitIndex];
-      return { id: r.id, name: r.info.pass, region: r.region, height: r.info.height, lon: t[0], lat: t[1] };
+      const t = r.summit ? [r.summit.lon, r.summit.lat] : r.coords[r.m.summitIndex];
+      return { id: r.id, name: r.info.pass, region: r.region, height: r.info.height, lon: t[0], lat: t[1], winter: r.info.winter };
     });
     const ids = new Set(own.map((x) => x.id));
-    const ext = (INFO.summits || []).filter((x) => !ids.has(x.id)).map((x) => ({ id: x.id, name: x.pass, region: x.region, height: x.height, lon: x.lon, lat: x.lat, info: x }));
+    const ext = (INFO.summits || []).filter((x) => !ids.has(x.id)).map((x) => ({ id: x.id, name: x.pass, region: x.region, height: x.height, lon: x.lon, lat: x.lat, info: x, winter: x.winter }));
     return (summitCache = own.concat(ext));
+  }
+  /* Datum für die typischen Wintersperren (window.PF_TODAY für Tests) */
+  const today = () => (window.PF_TODAY ? new Date(window.PF_TODAY) : new Date());
+  const isClosed = (x) => !!(x && x.winter && INFO.closedOn && INFO.closedOn(x.winter, today()));
+  /* Pässe für automatische Touren: Mindesthöhe, ohne gesperrte (falls «Wintersperren beachten») */
+  const routeSummits = () => allSummits().filter((x) => (x.height || 0) >= (planner.minH || 0) && !(planner.winter && isClosed(x)));
+  const closedSummits = () => allSummits().filter(isClosed);
+  /* Sperren ins Netz: gewählte Pässe (vom Fahrer ausdrücklich gewünscht) bleiben offen */
+  function applyClosed(net) {
+    if (!net || !net.setClosed) return;
+    const keep = new Set([].concat(planner.chain || [], planner.hin || [], planner.back || []));
+    net.setClosed(planner.winter ? closedSummits().filter((x) => !keep.has(x.id)).map((x) => [x.lon, x.lat]) : []);
+  }
+  /* Gesperrte Pässe auf einer Route (für den Hinweis) */
+  function closedOnRoute(coords) {
+    const out = [];
+    for (const x of closedSummits()) {
+      for (let i = 0; i < coords.length; i += 3) if (P.dist(coords[i][0], coords[i][1], x.lon, x.lat) < 300) { out.push(x); break; }
+    }
+    return out;
   }
   const curvyEnds = () => INFO.curvyEnds || [];
   const passById = (id) => allSummits().find((x) => x.id === id) || curvyEnds().find((x) => x.id === id);
@@ -534,11 +556,16 @@
       chain: "Pässe antippen – die App verbindet sie in der besten Reihenfolge.",
     }[planner.mode];
     $("optSum").textContent = [P.PROFILES[planner.profile].label, loop && planner.onlyCH ? "🇨🇭" : "", loop && planner.pause ? "☕" : "",
-      planner.mode === "round" && planner.dir != null ? "🧭 " + DIRS[planner.dir] : "", planner.mode === "round" && planner.passCollect ? "⛰" : "", planner.mode === "round" && planner.stich ? "🌀" : ""].filter(Boolean).join(" · ");
+      planner.mode === "round" && planner.dir != null ? "🧭 " + DIRS[planner.dir] : "", planner.mode === "round" && planner.passCollect ? "⛰" : "", planner.mode === "round" && planner.stich ? "🌀" : "",
+      loop && planner.minH ? `⛰ ab ${fmt(planner.minH)} m` : "", planner.winter ? "❄" : ""].filter(Boolean).join(" · ");
     if (loop) renderViaLists();
     setSeg("dirSeg", "dir", planner.dir == null ? "" : String(planner.dir));
     $("onlyCH").checked = !!planner.onlyCH;
     $("pauseOn").checked = !!planner.pause;
+    $("winterOn").checked = !!planner.winter;
+    setSeg("minHSeg", "h", String(planner.minH || 0));
+    const cs = closedSummits();
+    $("winterInfo").textContent = cs.length ? `Heute typischerweise gesperrt: ${cs.length} Pässe (${cs.slice(0, 6).map((x) => x.name.replace(/-?pass$/i, "")).join(", ")}${cs.length > 6 ? " …" : ""}) – ohne Gewähr, aktuelle Lage vor der Fahrt prüfen` : "Heute sind typischerweise alle Pässe offen – aktuelle Lage vor der Fahrt prüfen";
     $("stichOn").checked = !!planner.stich;
     $("abActions").classList.toggle("hidden", planner.mode !== "ab");
     $("chainOpts").classList.toggle("hidden", planner.mode !== "chain");
@@ -546,7 +573,7 @@
       const groups = {};
       allSummits().forEach((x) => (groups[x.region] = groups[x.region] || []).push(x));
       $("chainList").innerHTML = Object.keys(groups).map((g) => `<div class="chain-group"><small>${INFO.regions[g] || g}</small><div class="pass-picker">${groups[g]
-        .map((x) => { const k = planner.chain.indexOf(x.id); return `<button class="chip${k >= 0 ? " on" : ""}" data-chain="${x.id}" title="${fmt(x.height)} m">${k >= 0 ? `<b>${k + 1}</b> ` : "⛰ "}${escapeHtml(x.name)}</button>`; }).join("")}</div></div>`).join("");
+        .map((x) => { const k = planner.chain.indexOf(x.id); return `<button class="chip${k >= 0 ? " on" : ""}" data-chain="${x.id}" title="${fmt(x.height)} m">${k >= 0 ? `<b>${k + 1}</b> ` : isClosed(x) ? "❄ " : "⛰ "}${escapeHtml(x.name)}</button>`; }).join("")}</div></div>`).join("");
       $("chainRound").checked = planner.chainRound;
       const n = planner.chain.length;
       $("chainInfo").textContent = n === 0 ? "Tippe die Pässe an, die du fahren willst – die App findet die beste Reihenfolge und alle Verbindungsstrecken."
@@ -581,11 +608,14 @@
       : n === 0 ? "Tippe auf die Karte oder suche einen Ort, um den Start zu setzen."
         : n === 1 ? "Jetzt das Ziel setzen – auf die Karte tippen oder suchen." : "Weitere Klicks auf die Karte verlängern die Route.";
     renderSuggestions();
-    $("passPicker").innerHTML = allSummits().map((x) => `<button class="chip" data-pass="${x.id}">⛰ ${escapeHtml(x.name)}</button>`).join("");
+    $("passPicker").innerHTML = allSummits().map((x) => `<button class="chip" data-pass="${x.id}">${isClosed(x) ? "❄" : "⛰"} ${escapeHtml(x.name)}</button>`).join("");
   }
 
   /* Chips: Stichstrassen (Rundtour/Ziel) und «hin über / zurück über» (Ziel-Runde) */
-  const viaChip = (kind, id, name, on, icon, title) => `<button class="chip${on ? " on" : ""}" data-${kind}="${id}" title="${escapeHtml(title || "")}">${on ? "✓" : icon} ${escapeHtml(name)}</button>`;
+  const viaChip = (kind, id, name, on, icon, title) => {
+    const cl = id && isClosed(passById(id));
+    return `<button class="chip${on ? " on" : ""}${cl ? " closed" : ""}" data-${kind}="${id}" title="${escapeHtml((title || "") + (cl ? " · typisch Wintersperre" : ""))}">${on ? "✓" : cl ? "❄" : icon} ${escapeHtml(name)}</button>`;
+  };
   function renderViaLists() {
     const S = planner.points[0], Z = planner.mode === "ziel" ? planner.points[1] : null;
     if (S) {
@@ -598,7 +628,10 @@
     if (!S || !Z) { $("hinList").innerHTML = $("backList").innerHTML = `<p class="hint">Zuerst Start und Ziel setzen.</p>`; return; }
     const D = Math.max(1, P.dist(S.lon, S.lat, Z.lon, Z.lat));
     const det = (p) => (P.dist(S.lon, S.lat, p.lon, p.lat) + P.dist(p.lon, p.lat, Z.lon, Z.lat)) / D;
-    const cand = allSummits().filter((p) => det(p) < 1.9 + 25000 / D || planner.hin.includes(p.id) || planner.back.includes(p.id)).sort((a, b) => det(a) - det(b)).slice(0, 12);
+    // offene Pässe zuerst, typisch gesperrte (❄) dahinter – wählbar, falls man es trotzdem will
+    const pool = allSummits().filter((p) => ((p.height || 0) >= (planner.minH || 0) && det(p) < 1.9 + 25000 / D) || planner.hin.includes(p.id) || planner.back.includes(p.id)).sort((a, b) => det(a) - det(b));
+    const shut = (p) => planner.winter && isClosed(p);
+    const cand = pool.filter((p) => !shut(p)).slice(0, 12).concat(pool.filter(shut).slice(0, 6));
     $("hinList").innerHTML = viaChip("hin", "", "automatisch", !planner.hin.length, "✨") + cand.map((p) => viaChip("hin", p.id, p.name, planner.hin.includes(p.id), "⛰", `${fmt(p.height)} m`)).join("");
     $("backList").innerHTML = viaChip("back", "", "automatisch", !planner.back.length, "✨") + cand.map((p) => viaChip("back", p.id, p.name, planner.back.includes(p.id), "⛰", `${fmt(p.height)} m`)).join("");
   }
@@ -682,8 +715,8 @@
   ];
   // Einstellungen für Rundtouren (bleiben gespeichert)
   const PREF_KEY = "passfahrt.prefs.v1";
-  try { Object.assign(planner, { dir: null, onlyCH: false, pause: false, sugH: 2, stich: false }, JSON.parse(localStorage.getItem(PREF_KEY)) || {}); } catch (e) { /* egal */ }
-  const savePrefs = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify({ dir: planner.dir, onlyCH: planner.onlyCH, pause: planner.pause, sugH: planner.sugH, stich: planner.stich })); } catch (e) { /* egal */ } };
+  try { Object.assign(planner, { dir: null, onlyCH: false, pause: false, sugH: 2, stich: false, winter: true, minH: 0 }, JSON.parse(localStorage.getItem(PREF_KEY)) || {}); } catch (e) { /* egal */ }
+  const savePrefs = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify({ dir: planner.dir, onlyCH: planner.onlyCH, pause: planner.pause, sugH: planner.sugH, stich: planner.stich, winter: planner.winter, minH: planner.minH })); } catch (e) { /* egal */ } };
   const DIRS = { 0: "Norden", 45: "Nordosten", 90: "Osten", 135: "Südosten", 180: "Süden", 225: "Südwesten", 270: "Westen", 315: "Nordwesten" };
   /* Pause: ab 1¼ h Fahrt 15 min, ab 2½ h 30 min – in der Gesamtzeit eingerechnet */
   const pauseMin = (h) => (!planner.pause || h < 1.25 ? 0 : h >= 2.5 ? 30 : 15);
@@ -708,7 +741,7 @@
   function sugItems() {
     return SUGGEST.concat([{ key: "eigen", icon: "⏲", label: "Eigene Dauer", h: planner.sugH }]);
   }
-  const sugBase = (start) => `${start.lon.toFixed(4)},${start.lat.toFixed(4)}|${planner.profile}|${planner.dir == null ? "-" : planner.dir}|${planner.onlyCH ? 1 : 0}`;
+  const sugBase = (start) => `${start.lon.toFixed(4)},${start.lat.toFixed(4)}|${planner.profile}|${planner.dir == null ? "-" : planner.dir}|${planner.onlyCH ? 1 : 0}|${planner.winter ? 1 : 0}|${planner.minH || 0}`;
   const sugKeyOf = (base, it) => `${base}|${it.passes ? 1 : it.stich ? 2 : 0}|${driveH(it.h)}`;
 
   function renderSuggestions() {
@@ -745,7 +778,8 @@
         id: ++suggestSeq, start: { lon: start.lon, lat: start.lat }, profile: planner.profile,
         dir: planner.dir, onlyCH: planner.onlyCH,
         items: todo.map((x) => ({ key: x.ck, h: x.dh, passes: !!x.passes, stich: !!x.stich })),
-        summits: allSummits().map(({ id, lon, lat }) => ({ id, lon, lat })),
+        summits: routeSummits().map(({ id, lon, lat }) => ({ id, lon, lat })),
+        closed: planner.winter ? closedSummits().map((x) => [x.lon, x.lat]) : [],
         ends: curvyEnds().map(({ id, lon, lat }) => ({ id, lon, lat })),
         veh: { cruise: VEH[state.vehicle].cruise, aLat: VEH[state.vehicle].aLat },
       });
@@ -941,6 +975,7 @@
     $("planResult").innerHTML = `<div class="result"><div class="busy">Route wird berechnet …</div></div>`;
     const net = await ensureNetwork();
     if (seq !== planner.seq) return;
+    applyClosed(net);
     let res;
     const normPts = (seq) => seq.map((p) => ({ lon: p.lon, lat: p.lat, name: p.name || passLabel(p.id), pass: p.pass || (p.id && passById(p.id) ? p.id : undefined) }));
     const sel = (ids) => ids.map(passById).filter(Boolean);
@@ -954,14 +989,14 @@
     } else if (planner.mode === "ziel") {
       // Ziel-Runde: hin und zurück auf verschiedenen Wegen, optional über gewählte Pässe und Stichstrassen
       const v = net.targetLoop(pts[0], pts[1], planner.profile, { hin: sel(planner.hin), back: sel(planner.back), stich: sel(planner.stichSel),
-        passes: allSummits(), onlyCH: planner.onlyCH, maxEval: 10 });
+        passes: routeSummits(), onlyCH: planner.onlyCH, maxEval: 10 });
       v.forEach((r) => (r.chainPts = normPts(r.chainPts)));
       planner.variants = P.pickDistinct(v, 3); planner.variantIdx = 0;
       res = planner.variants[0];
     } else if (planner.mode === "round") {
       const hDrive = planner.unit === "h" ? driveH(planner.val) : 0; // Fahrzeit ohne Pause
       let km = planner.unit === "km" ? planner.val : hDrive * 48; // Startwert ≈ 48 km/h Schnitt
-      const summits = allSummits();
+      const summits = routeSummits();
       const ro = { bearing: planner.dir == null ? null : (planner.dir * Math.PI) / 180, onlyCH: planner.onlyCH };
       const gen = (k) => {
         if (planner.stich) {
@@ -1153,6 +1188,7 @@
       </div>
       ${r.pause ? `<div class="pause-box"><span class="ic">☕</span><div><b>${escapeHtml(r.pause.name)}</b><small>${r.pause.cat}${r.pause.pass ? ` auf dem ${escapeHtml(r.pause.pass)}` : ""} · nach ${fmt(r.pause.km)} km (ca. ${fmtTime(r.time[state.vehicle] * r.pause.frac)}) · ${r.pause.min} min Pause · Gesamt ${fmtTime(r.time[state.vehicle] + r.pause.min * 60)}</small></div></div>` : ""}
       ${r.raw && r.raw.gravelM > 50 ? `<div class="note">🪨 Enthält ca. ${fmt(Math.round(r.raw.gravelM / 50) * 50)} m Naturbelag (Schotter) – die einzige Verbindung dorthin, mit dem Töff gut fahrbar, langsam fahren.</div>` : ""}
+      ${(() => { const cl = closedOnRoute(r.coords); return cl.length ? `<div class="note winter">❄ Typische Wintersperre: ${cl.map((x) => `<b>${escapeHtml(x.name)}</b> (${escapeHtml(x.winter)})`).join(", ")} – vor der Fahrt die aktuelle Passinfo prüfen (alpen-paesse.ch, TCS).</div>` : ""; })()}
       ${planner.mode === "round" && r.repeat > 0.3 ? `<div class="note">Teile der Strecke werden in beide Richtungen gefahren – in dieser Tallage gibt es wenige Rundwege.</div>` : ""}
       ${!r.heights ? `<div class="busy">Höhen werden aus dem Geländemodell geladen …</div>` : ""}
       <div class="acts">
@@ -2085,6 +2121,8 @@
     $("dirSeg").onclick = (e) => { const b = e.target.closest("button"); if (b) setRoundOpt("dir", b.dataset.dir === "" ? null : +b.dataset.dir); };
     $("onlyCH").onchange = (e) => setRoundOpt("onlyCH", e.target.checked);
     $("pauseOn").onchange = (e) => setRoundOpt("pause", e.target.checked);
+    $("winterOn").onchange = (e) => { planner.winter = e.target.checked; savePrefs(); planner.suggestKey = null; renderPlanner(); recompute(); };
+    $("minHSeg").onclick = (e) => { const b = e.target.closest("button"); if (b) setRoundOpt("minH", +b.dataset.h); };
     $("stichOn").onchange = (e) => setRoundOpt("stich", e.target.checked);
     $("stichList").onclick = (e) => { const b = e.target.closest("[data-stich]"); if (b) actions.toggleVia("stichSel", b.dataset.stich); };
     $("hinList").onclick = (e) => { const b = e.target.closest("[data-hin]"); if (b) actions.toggleVia("hin", b.dataset.hin); };

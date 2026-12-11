@@ -179,17 +179,24 @@ def main():
     # Dorfnamen aus swissNAMES3D (objektart «Ort») bevorzugen
     print("Ortsnamen (swissNAMES3D) …")
     orte = {}
-    with ThreadPoolExecutor(max_workers=6) as ex:
-        for res in ex.map(lambda b: identify_zones(*b, layer="ch.swisstopo.swissnames3d", prefix="name"), tiles):
-            for f in res:
-                pr = f["properties"]
-                if pr.get("objektart") != "Ort":
-                    continue
-                nm = pr.get("name", "").split("|")[0].strip()
-                try:
-                    pt = shape(f["geometry"]).representative_point()
-                except Exception:
-                    continue
+    def orte_in(b):
+        # nur «Ort»-Punkte behalten – die übrigen swissNAMES3D-Objekte (mit Geometrie) sofort verwerfen (Speicher)
+        out = []
+        for f in identify_zones(*b, layer="ch.swisstopo.swissnames3d", prefix="name"):
+            pr = f["properties"]
+            if pr.get("objektart") != "Ort":
+                continue
+            nm = pr.get("name", "").split("|")[0].strip()
+            try:
+                pt = shape(f["geometry"]).representative_point()
+            except Exception:
+                continue
+            out.append((nm, pt))
+        return out
+
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        for res in ex.map(orte_in, tiles):
+            for nm, pt in res:
                 orte[(nm, round(pt.x, 3), round(pt.y, 3))] = pt
     print(f"{len(orte)} Orte")
     for (nm, _, _), pt in orte.items():

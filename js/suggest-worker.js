@@ -23,10 +23,11 @@ function estimate(coords, veh) {
 
 let latest = 0;
 self.onmessage = async (e) => {
-  const { id, start, profile, items, summits, ends, veh, dir, onlyCH } = e.data;
+  const { id, start, profile, items, summits, ends, veh, dir, onlyCH, closed } = e.data;
   const bearing = dir == null ? null : (dir * Math.PI) / 180;
   latest = Math.max(latest, id);
   await ready;
+  if (net.setClosed) net.setClosed(closed || []); // typische Wintersperren meiden
   for (const it of items) {
     await new Promise((r) => setTimeout(r, 0)); // neue Aufträge annehmen
     if (id !== latest) return; // Start wurde geändert → alten Auftrag abbrechen

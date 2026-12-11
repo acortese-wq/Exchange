@@ -148,6 +148,7 @@
       if (penalty && penalty.has(i)) cost *= penalty.factor || 20; // möglichst nie zweimal dieselbe Strasse
       if (this.egravel[i]) cost *= 3; // Naturbelag nur, wenn es keinen Asphalt-Weg gibt
       if (this._noAbroad && (this.abroad[this.ea[i]] | this.abroad[this.eb[i]])) cost *= 400; // «ohne Zoll»: Ausland meiden
+      if (this.eclosed && this.eclosed[i]) cost *= 300; // Pass mit (typischer) Wintersperre: nur wenn es nicht anders geht
       return cost;
     }
 
@@ -277,6 +278,28 @@
       opts = opts || {};
       this._noAbroad = !!(opts.onlyCH && this.abroad);
       try { return this._route(points, prof, opts); } finally { this._noAbroad = false; }
+    }
+
+    /* Gesperrte Passhöhen [[lon,lat],…]: Strassen im Umkreis (m) werden gemieden; leere Liste = keine Sperren */
+    setClosed(points, radius) {
+      radius = radius || 300;
+      const key = JSON.stringify(points || []);
+      if (key === this._closedKey) return this.eclosed ? this.eclosed.reduce((a, b) => a + b, 0) : 0;
+      this._closedKey = key;
+      if (!points || !points.length) { this.eclosed = null; return 0; }
+      const m = new Uint8Array(this.edgeCount);
+      let n = 0;
+      for (const [x, y] of points) {
+        const cx = Math.floor(x / this.cell), cy = Math.floor(y / this.cell);
+        for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+          for (const e of this.grid.get(cx + i + ":" + (cy + j)) || []) {
+            if (m[e]) continue;
+            if (this.edgeCoords(e).some((p) => dist(p[0], p[1], x, y) < radius)) { m[e] = 1; n++; }
+          }
+        }
+      }
+      this.eclosed = m;
+      return n;
     }
 
     /* Landesgrenze setzen (Ringe [[x,y]·1e5]): markiert Knoten ausserhalb CH/FL */
