@@ -48,6 +48,74 @@ def identify_zones(w, s, e, n, depth=0, layer=LAYER, prefix="zone"):
     return res
 
 
+def encode_poly(p):
+    enc = []
+    for ring in [p.exterior] + list(p.interiors):
+        pts = list(ring.coords)
+        x0, y0 = round(pts[0][0] * 1e5), round(pts[0][1] * 1e5)
+        arr = [x0, y0]
+        px, py = x0, y0
+        for x, y in pts[1:]:
+            xi, yi = round(x * 1e5), round(y * 1e5)
+            arr += [xi - px, yi - py]
+            px, py = xi, yi
+        enc.append(arr)
+    return enc
+
+
+def abroad_zones():
+    """Italien/Österreich: Siedlungen aus Overture-Wohnstrassen und Ortszentren → [(Polygon, Name)]"""
+    from shapely.geometry import LineString as _LS, Point as _Pt
+    from shapely import affinity as _aff
+    ov_r = os.path.join(B.CACHE_DIR, "overture_roads.json")
+    ov_t = os.path.join(B.CACHE_DIR, "overture_towns.json")
+    if not (os.path.exists(ov_r) and os.path.exists(ov_t)):
+        return []
+    with open(ov_r) as f:
+        roads = json.load(f)["roads"]
+    with open(ov_t) as f:
+        towns = json.load(f)["towns"]
+    lines = [_LS(r["c"]) for r in roads if len(r["c"]) > 1 and (r.get("cl") == "residential" or (r.get("v") and r["v"] <= 50))]
+    RAD = {"city": 0.009, "town": 0.005, "village": 0.0025}  # Grad Breite (≈ 1000 / 550 / 280 m)
+    discs = [_aff.scale(_Pt(t["x"], t["y"]).buffer(RAD[t["c"]], 16), 1 / 0.69, 1.0) for t in towns if t["n"] and t["c"] in RAD]
+    geo = unary_union([ln.buffer(0.0007) for ln in lines] + [d_.buffer(0.00035) for d_ in discs]).buffer(-0.00035)
+    geo = geo.simplify(0.00008)
+    rank = {"city": 3, "town": 2, "village": 1}
+    out = []
+    for g in getattr(geo, "geoms", [geo]):
+        if g.area <= 4e-6:
+            continue
+        inside = [t for t in towns if t["n"] and g.contains(_Pt(t["x"], t["y"]))]
+        if inside:
+            best = max(inside, key=lambda t: (rank.get(t["c"], 0), t["p"] or 0))["n"]
+        else:
+            c = g.centroid
+            best, bd = "", 1e9
+            for t in towns:
+                dd = ((t["x"] - c.x) * 0.69) ** 2 + (t["y"] - c.y) ** 2
+                if dd < bd and t["n"]:
+                    best, bd = t["n"], dd
+            if bd > 0.02 ** 2:
+                best = ""
+        out.append((g, best))
+    return out
+
+
+def abroad_only():
+    """Nur den Auslandteil in data/zones.json neu berechnen (Schweizer Teil bleibt)."""
+    with open(OUT) as f:
+        data = json.load(f)
+    import fetch_overture as FO
+    ch = FO.ch_fl_shape()
+    from shapely.geometry import Point as _Pt
+    keep = [z for z in data["zones"] if not z.get("a") and ch.contains(_Pt(z["r"][0][0] / 1e5, z["r"][0][1] / 1e5))]
+    ab = abroad_zones()
+    data["zones"] = keep + [{"n": n, "r": encode_poly(g), "a": 1} for g, n in ab]
+    with open(OUT, "w") as f:
+        json.dump(data, f, separators=(",", ":"))
+    print(f"{len(keep)} Schweiz + {len(ab)} Ausland, {os.path.getsize(OUT) / 1e6:.1f} MB")
+
+
 def main():
     t0 = time.time()
     gr = N.canton_shape()
@@ -134,34 +202,11 @@ def main():
                     weight[k]["__ort"] = (nm, dd)
                 break
     labels = [w["__ort"][0] if "__ort" in w else lab for w, lab in zip(weight, labels)]
-    # ---- Ausland (Italien/Österreich): Siedlungen aus Overture-Wohnstrassen + Ortsnamen
-    ov_r = os.path.join(B.CACHE_DIR, "overture_roads.json")
-    ov_t = os.path.join(B.CACHE_DIR, "overture_towns.json")
-    if os.path.exists(ov_r) and os.path.exists(ov_t):
-        from shapely.geometry import LineString as _LS, Point as _Pt
-        with open(ov_r) as f:
-            roads = json.load(f)["roads"]
-        with open(ov_t) as f:
-            towns = json.load(f)["towns"]
-        lines = [_LS(r["c"]) for r in roads if len(r["c"]) > 1 and (r.get("cl") == "residential" or (r.get("v") and r["v"] <= 50))]
-        geo = unary_union([ln.buffer(0.0007) for ln in lines]).buffer(-0.00035)
-        geo = geo.simplify(0.00008)
-        ab = [g for g in getattr(geo, "geoms", [geo]) if g.area > 4e-6]
-        n0 = len(polys)
-        for g in ab:
-            c = g.centroid
-            best, bd = "", 1e9
-            for t in towns:
-                dd = ((t["x"] - c.x) * 0.69) ** 2 + (t["y"] - c.y) ** 2
-                if g.contains(_Pt(t["x"], t["y"])):
-                    dd *= 0.01  # Ortspunkt liegt in der Fläche
-                if dd < bd and t["n"]:
-                    best, bd = t["n"], dd
-            if bd > 0.03 ** 2:
-                best = ""
-            polys.append(g)
-            labels.append(best)
-        print(f"{len(polys) - n0} Siedlungsflächen im Ausland")
+    ab = abroad_zones()
+    polys += [g for g, _ in ab]
+    labels += [n for _, n in ab]
+    abroad_flags = [0] * (len(polys) - len(ab)) + [1] * len(ab)
+    print(f"{len(ab)} Siedlungsflächen im Ausland")
     out = []
     for p in polys:
         rings = [p.exterior] + list(p.interiors)
@@ -177,7 +222,7 @@ def main():
                 px, py = xi, yi
             enc.append(arr)
         out.append(enc)
-    out = [{"n": labels[i], "r": out[i]} for i in range(len(out))]
+    out = [dict({"n": labels[i], "r": out[i]}, **({"a": 1} if abroad_flags[i] else {})) for i in range(len(out))]
     data = {"source": "Bauzonen Schweiz (harmonisiert) © ARE/Kantone – geo.admin.ch", "generated": time.strftime("%Y-%m-%d"),
             "format": "zones: [{n: Ortsname (Gemeinde), r: [Ring, …]}]; Ring = [x0, y0, dx, dy, …] in 1e-5 Grad; Ring 0 = Aussenrand",
             "limitInside": 50, "limitOutside": 80, "zones": out}
@@ -187,4 +232,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    abroad_only() if "--abroad-only" in sys.argv else main()
