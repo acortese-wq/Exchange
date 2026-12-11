@@ -29,6 +29,7 @@
     <!-- Entdecken -->
     <section id="tab-list" class="tab-body">
       <h2 class="large-title">Entdecken</h2>
+      <button class="cta" id="ctaRound"><span class="big">🧭</span><b>Rundtour ab meinem Start</b><small>Start setzen – die App schlägt passende Runden vor</small></button>
       <div class="filters">
         <div class="chips" id="badgeFilter">
           <button class="chip active" data-badge="">Alle</button>
@@ -57,8 +58,8 @@
     <section id="tab-planner" class="tab-body hidden">
       <h2 class="large-title">Planen</h2>
       <div class="seg big" id="planMode">
-        <button data-mode="ab" class="active">A → B</button>
-        <button data-mode="round">Rundtour</button>
+        <button data-mode="round" class="active">Rundtour</button>
+        <button data-mode="ab">A → B</button>
         <button data-mode="chain">🔗 Pässe</button>
       </div>
       <div id="planPoints" class="points"></div>
@@ -84,6 +85,7 @@
         <button data-prof="extra">Extra kurvig</button>
       </div>
       <p class="hint" id="planHint">Tippe auf die Karte oder suche einen Ort, um den Start zu setzen.</p>
+      <div id="roundSuggest"></div>
       <div id="planResult"></div>
     </section>
 

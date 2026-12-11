@@ -406,7 +406,7 @@
   // =====================================================================
   const P = window.PFRouter;
   const planner = {
-    mode: "ab", profile: "curvy", unit: "km", val: 150,
+    mode: "round", profile: "curvy", unit: "km", val: 150,
     points: [], // {lon, lat, name, pass?}
     result: null, variants: [], variantIdx: 0, seq: 0, ents: [],
   };
@@ -442,8 +442,8 @@
   const actions = {
     setMode(m) { planner.mode = m; if (m !== "ab") planner.points = planner.points.slice(0, 1); renderPlanner(); recompute(); },
     setProfile(p) { planner.profile = p; renderPlanner(); recompute(); },
-    setUnit(u) { planner.unit = u; planner.val = u === "km" ? 150 : 3; renderPlanner(); recompute(); },
-    setVal(v) { planner.val = v; renderPlanner(); recompute(true); },
+    setUnit(u) { planner.suggestKey = null; planner.unit = u; planner.val = u === "km" ? 150 : 3; renderPlanner(); recompute(); },
+    setVal(v) { planner.suggestKey = null; planner.val = v; renderPlanner(); recompute(true); },
     setPoint(i, p) { planner.points[i] = p; renderPlanner(); recompute(); },
     addPoint(p) {
       if (planner.mode !== "ab") planner.points = [p];
@@ -534,6 +534,7 @@
       ? (n ? "Wähle Distanz oder Fahrzeit – die App schlägt eine kurvige Rundtour vor." : "Tippe auf die Karte oder suche deinen Startort.")
       : n === 0 ? "Tippe auf die Karte oder suche einen Ort, um den Start zu setzen."
         : n === 1 ? "Jetzt das Ziel setzen – auf die Karte tippen oder suchen." : "Weitere Klicks auf die Karte verlängern die Route.";
+    renderSuggestions();
     $("passPicker").innerHTML = allSummits().map((x) => `<button class="chip" data-pass="${x.id}">⛰ ${escapeHtml(x.name)}</button>`).join("");
   }
 
@@ -584,6 +585,85 @@
     navigator.geolocation.getCurrentPosition((pos) => {
       actions.setPoint(i, { lon: pos.coords.longitude, lat: pos.coords.latitude, name: "Mein Standort" });
     }, () => toast("Standort konnte nicht ermittelt werden."), { enableHighAccuracy: true, timeout: 10000 });
+  }
+
+  // ---------- Rundtour-Vorschläge: Start setzen → passende Runden ----------
+  const SUGGEST = [
+    { key: "kurz", icon: "⏱", label: "Kurze Runde", h: 1.5 },
+    { key: "halb", icon: "🌄", label: "Halbtag", h: 3 },
+    { key: "tag", icon: "🏔", label: "Tagestour", h: 5 },
+    { key: "paesse", icon: "⛰", label: "Pässe-Jagd", h: 4, passes: true },
+  ];
+  let suggestSeq = 0;
+  function nearbyClassics(p) {
+    const out = [];
+    for (const r of state.routes) {
+      if (!r.tour) continue;
+      let bd = Infinity, bi = 0;
+      for (let i = 0; i < r.coords.length; i += 20) {
+        const d = P.dist(p.lon, p.lat, r.coords[i][0], r.coords[i][1]);
+        if (d < bd) { bd = d; bi = i; }
+      }
+      if (bd < 20000) out.push({ r, d: bd, at: r.waypoints.reduce((a, w) => (Math.abs(w.km * 1000 - r.m.s[bi]) < Math.abs(a.km * 1000 - r.m.s[bi]) ? w : a), r.waypoints[0]) });
+    }
+    return out.sort((a, b) => a.d - b.d).slice(0, 3);
+  }
+  async function renderSuggestions() {
+    const el = $("roundSuggest");
+    const start = planner.points[0];
+    if (planner.mode !== "round" || !start) { el.innerHTML = ""; planner.suggest = null; return; }
+    const key = `${start.lon.toFixed(4)},${start.lat.toFixed(4)},${planner.profile}`;
+    if (planner.suggest && planner.suggest.key === key) return drawSuggestions();
+    const my = ++suggestSeq;
+    planner.suggestKey = null;
+    planner.suggest = { key, items: SUGGEST.map((x) => ({ ...x, state: "busy" })), classics: nearbyClassics(start) };
+    drawSuggestions();
+    // Berechnung im Web Worker (js/suggest-worker.js) – die Oberfläche bleibt bedienbar
+    if (!state.sugWorker) {
+      state.sugWorker = new Worker("js/suggest-worker.js");
+      state.sugWorker.onmessage = (e) => {
+        const m = e.data, sg = planner.suggest;
+        if (!sg || m.id !== sg.id) return;
+        const it = sg.items.find((x) => x.key === m.key);
+        if (!it) return;
+        Object.assign(it, { state: m.state, variants: m.variants, res: m.variants && m.variants[0], km: m.km, time: m.time, curves: m.curves });
+        it.passNames = it.res && it.res.passes ? it.res.passes.map(passLabel) : [];
+        drawSuggestions();
+      };
+    }
+    planner.suggest.id = my;
+    state.sugWorker.postMessage({
+      id: my, start: { lon: start.lon, lat: start.lat }, profile: planner.profile,
+      items: SUGGEST.map(({ key, h, passes }) => ({ key, h, passes: !!passes })),
+      summits: allSummits().map(({ id, lon, lat }) => ({ id, lon, lat })),
+      veh: { cruise: VEH[state.vehicle].cruise, aLat: VEH[state.vehicle].aLat },
+    });
+  }
+  function drawSuggestions() {
+    const sg = planner.suggest;
+    if (!sg) return;
+    const active = planner.suggestKey;
+    $("roundSuggest").innerHTML = `<h3 class="sub-h">Vorschläge ab ${escapeHtml(planner.points[0].name)}</h3>
+      <div class="suggest">${sg.items.map((it) => `<button class="sug${active === it.key ? " on" : ""}" data-sug="${it.key}" ${it.state !== "ok" ? "disabled" : ""}>
+        <span class="ic">${it.icon}</span><b>${it.label}</b>
+        <small>${it.state === "busy" ? "wird berechnet …" : it.state === "none" ? "keine passende Runde" : `${fmt(it.km)} km · ${fmtTime(it.time)} · ${fmt(it.curves, 1)} Kurven/km`}</small>
+        ${it.passNames && it.passNames.length ? `<small class="pn">⛰ ${escapeHtml(it.passNames.join(" · "))}</small>` : ""}
+      </button>`).join("")}</div>
+      ${sg.classics.length ? `<h3 class="sub-h">Klassiker in der Nähe</h3><div class="suggest">${sg.classics.map((c) => `<button class="sug classic" data-classic="${c.r.id}">
+        <span class="ic">⭐</span><b>${escapeHtml(c.r.name)}</b><small>${fmt(c.r.m.lengthKm)} km · ${c.r.m.hairpins} Kehren · ${c.d < 1500 ? "startet hier" : `Einstieg ${escapeHtml(c.at.name)}, ${fmt(c.d / 1000, 0)} km entfernt`}</small></button>`).join("")}</div>` : ""}`;
+  }
+  function pickSuggestion(key) {
+    const it = planner.suggest && planner.suggest.items.find((x) => x.key === key);
+    if (!it || !it.res) return;
+    planner.suggestKey = key;
+    planner.unit = "h"; planner.val = it.h; planner.passCollect = !!it.passes;
+    $("passCollect").checked = planner.passCollect;
+    planner.variants = it.variants; planner.variantIdx = 0;
+    planner.seq++;
+    renderPlanner();
+    useResult(it.res);
+    drawSuggestions();
+    setTimeout(fitPlan, 300);
   }
 
   // ---------- Berechnung ----------
@@ -1641,6 +1721,18 @@
     $("profSeg").onclick = (e) => { const b = e.target.closest("button"); if (b) actions.setProfile(b.dataset.prof); };
     $("roundUnit").onclick = (e) => { const b = e.target.closest("button"); if (b) actions.setUnit(b.dataset.unit); };
     $("roundVal").oninput = (e) => actions.setVal(parseFloat(e.target.value));
+    $("roundSuggest").onclick = (e) => {
+      const b = e.target.closest("[data-sug]"); if (b) return pickSuggestion(b.dataset.sug);
+      const c = e.target.closest("[data-classic]"); if (c) showDetail(c.dataset.classic, true);
+    };
+    $("ctaRound").onclick = () => {
+      showTab("planner"); actions.setMode("round");
+      if (document.body.classList.contains("sheet-peek")) document.body.classList.remove("sheet-peek");
+      if (!planner.points.length) {
+        toast("Start setzen: auf die Karte tippen, Ort suchen oder ◎ für deinen Standort");
+        setTimeout(() => { const i = document.querySelector('#planPoints input[data-i="0"]'); if (i) i.focus(); }, 200);
+      }
+    };
     $("chainList").onclick = (e) => { const b = e.target.closest("[data-chain]"); if (b) actions.toggleChain(b.dataset.chain); };
     $("chainRound").onchange = (e) => actions.setChainRound(e.target.checked);
     $("passCollect").onchange = (e) => { planner.passCollect = e.target.checked; recompute(); };

@@ -73,6 +73,7 @@ test("App im Browser: Übersicht, Detail, Fahrt, Planen, GPX, Navigation ohne Fe
     await page.click('.tab[data-tab="planner"]');
     await page.evaluate(() => {
       const a = window.__pf.actions;
+      a.setMode("ab");
       a.addPoint({ lon: 9.532, lat: 46.849, name: "Chur" });
       a.addPoint({ lon: 9.838, lat: 46.498, name: "St. Moritz" });
     });
@@ -108,6 +109,14 @@ test("App im Browser: Übersicht, Detail, Fahrt, Planen, GPX, Navigation ohne Fe
     assert.ok(round > 100 && round < 200, `Rundtour ${round} km`);
     await page.click('#planResult [data-act="variant"]');
     assert.equal(await page.evaluate(() => window.__pf.planner.variantIdx), 1);
+
+    // Start gesetzt → Vorschläge (1½ h, Halbtag, Tagestour, Pässe-Jagd) und Klassiker in der Nähe
+    await page.waitForFunction(() => document.querySelectorAll('#roundSuggest [data-sug]:not([disabled])').length >= 3, null, { timeout: 90000 });
+    assert.ok(await page.locator("#roundSuggest [data-classic]").count() >= 1, "kein Klassiker in der Nähe von Davos");
+    await page.click('#roundSuggest [data-sug="halb"]');
+    const pick = await page.evaluate(() => ({ val: window.__pf.planner.val, unit: window.__pf.planner.unit, km: window.__pf.planner.result.m.lengthKm, t: window.__pf.planner.result.time.moto }));
+    assert.equal(pick.unit, "h"); assert.equal(pick.val, 3);
+    assert.ok(pick.t > 2 * 3600 && pick.t < 4 * 3600, `Halbtag dauert ${(pick.t / 3600).toFixed(1)} h`);
 
     assert.deepEqual(errors, []);
   } finally {
