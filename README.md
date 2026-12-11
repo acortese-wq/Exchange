@@ -61,6 +61,14 @@ Messwerte sind aus Geodaten berechnet, Sperrzeiten sind Erfahrungswerte – vor 
 - **15 zusätzliche Pässe**: Stilfserjoch, Gavia, Mortirolo, Forcola di Livigno, Eira, Foscagno, Tonale, Aprica, Reschen, Silvretta, Arlberg, Flexen, Hochtannberg, Furkajoch, Faschinajoch.
 - Ortssuche findet auch Orte im Ausland (Chiavenna, Bormio, Livigno …).
 
+## Neu: Rundtouren von überall
+
+- Start irgendwo setzen (Ort, Adresse, Standort oder Karte) – auch in Deutschland, Italien, Frankreich, Österreich …: Liegt der Start ausserhalb des eingebauten Netzes, lädt die App die Strassen im Umkreis von ca. 60 km live aus **OpenStreetMap** (`js/osmnet.js`, Overpass mit Ausweich-Servern, 14 Tage zwischengespeichert).
+- Nur Strassen für Töffs: Autobahn bis Nebenstrasse, ohne Quartierstrassen, Feldwege und Fahrverbote (motorcycle/motor_vehicle/access = no). Schotter wird nur genommen, wenn es nicht anders geht.
+- Wie ein Töfffahrer: Standard ist eine Runde nach **Fahrzeit (3 Std.)**, Autobahn wird gemieden, keine Strasse doppelt, und unter den zeitlich passenden Varianten steht die **kurvigste** vorne. «Pässe-Jagd» nutzt die Passhöhen aus OpenStreetMap.
+- Höhenprofil und 3D-Gelände ausserhalb der Schweiz: **Terrain Tiles** (AWS Open Data, `js/world-terrain.js`).
+- Ortssuche weltweit über Photon (komoot, OpenStreetMap).
+
 ## Neu: Routenplaner, San Bernardino–Lukmanier, Handy-Bedienung
 
 - **🧭 Route** (früher «A → B») funktioniert wie ein normaler Routenplaner: Ort oder Adresse suchen (swisstopo-Suche), Zwischenziele, **Schnellste / Kurvig / Extra kurvig** direkt sichtbar, **⇅ Tauschen**, **Wegbeschreibung** mit Strassennamen und Abbiegehinweisen (antippen → Kamera fliegt hin), dazu Navi und GPX.

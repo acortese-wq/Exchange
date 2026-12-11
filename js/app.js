@@ -415,7 +415,7 @@
   // =====================================================================
   const P = window.PFRouter;
   const planner = {
-    mode: "round", profile: "curvy", unit: "km", val: 150,
+    mode: "round", profile: "curvy", unit: "h", val: 3, // Töfffahrer: «nach etwa 3 Stunden wieder zu Hause»
     points: [], // {lon, lat, name, pass?}
     result: null, variants: [], variantIdx: 0, seq: 0, ents: [],
   };
@@ -439,7 +439,7 @@
   const today = () => (window.PF_TODAY ? new Date(window.PF_TODAY) : new Date());
   const isClosed = (x) => !!(x && x.winter && INFO.closedOn && INFO.closedOn(x.winter, today()));
   /* Pässe für automatische Touren: Mindesthöhe, ohne gesperrte (falls «Wintersperren beachten») */
-  const routeSummits = () => allSummits().filter((x) => (x.height || 0) >= (planner.minH || 0) && !(planner.winter && isClosed(x)) && !(planner.loud && noisySummits().includes(x)));
+  const routeSummits = () => (state.world ? worldPasses() : allSummits()).filter((x) => (x.height || 0) >= (planner.minH || 0) && !(planner.winter && isClosed(x)) && !(planner.loud && noisySummits().includes(x)));
   const closedSummits = () => allSummits().filter(isClosed);
   /* Strecken mit Lärm-Fahrverbot für laute Motorräder (Tirol: Standgeräusch über 95 dB) */
   const noisySummits = () => allSummits().filter((x) => x.info ? x.info.noise : INFO.summits.some((y) => y.id === x.id && y.noise));
@@ -459,7 +459,7 @@
     return out;
   }
   const curvyEnds = () => INFO.curvyEnds || [];
-  const passById = (id) => allSummits().find((x) => x.id === id) || curvyEnds().find((x) => x.id === id);
+  const passById = (id) => allSummits().find((x) => x.id === id) || curvyEnds().find((x) => x.id === id) || worldPasses().find((x) => x.id === id);
   const passLabel = (id) => (passById(id) || { name: id }).name;
   let abroad = null;
   fetch("data/places_abroad.json").then((r) => r.json()).then((d) => (abroad = d.places)).catch(() => {});
@@ -474,6 +474,51 @@
     }
     return state.netPromise;
   }
+
+  /* Von überall aus planen: liegt die Planung ausserhalb des eingebauten Netzes (Graubünden und Umgebung),
+     werden die Strassen rundherum live aus OpenStreetMap geladen (js/osmnet.js) */
+  function insideBase(base, pts) {
+    if (window.PF_FORCE_OSM) return false;
+    const ok = (lon, lat, d) => { const s = base.snap(lon, lat, { maxCls: 3 }); return s && s.d < d; };
+    if (!pts.every((p) => ok(p.lon, p.lat, 2000))) return false;
+    if (pts.length > 1) return true;
+    // Rundtour: reicht das eingebaute Netz rundherum weit genug (ca. 30 km)?
+    const p = pts[0], kx = 1 / (111.32 * Math.cos((p.lat * Math.PI) / 180)), ky = 1 / 110.57;
+    let hit = 0;
+    for (let k = 0; k < 8; k++) { const a = (k * Math.PI) / 4; if (ok(p.lon + Math.sin(a) * 30 * kx, p.lat + Math.cos(a) * 30 * ky, 4000)) hit++; }
+    return hit >= 5;
+  }
+  async function netFor(pts) {
+    const base = await ensureNetwork();
+    if (insideBase(base, pts)) { setWorld(null); return base; }
+    const cur = state.region;
+    const margin = pts.length > 1 ? 0.05 : 0.35; // Rundtour: Start muss gut im Gebiet liegen
+    if (cur && pts.every((p) => window.PFOsm.contains(cur.bbox, p, margin))) { setWorld(cur); return cur.net; }
+    const reg = window.PFOsm.regionFor(pts);
+    if (reg.km > 350) throw new Error("far");
+    if (!state.regionLoad || state.regionLoad.key !== reg.key) {
+      state.regionLoad = { key: reg.key, p: window.PFOsm.fetchRegion(reg).then((data) => {
+        const net = new P.Network(data);
+        return { key: reg.key, bbox: reg.bbox, km: reg.km, net, data, passes: data.passes || [] };
+      }) };
+      state.regionLoad.p.catch(() => { state.regionLoad = null; });
+    }
+    const r = await state.regionLoad.p;
+    state.region = r;
+    setWorld(r);
+    return r.net;
+  }
+  /* Weltweit-Modus an/aus: Gelände ausserhalb CH aus den Terrain Tiles */
+  function setWorld(r) {
+    const on = !!r;
+    state.world = r || null;
+    if (r) $("stichBox").classList.add("hidden");
+    if (on === !!state.worldOn || !state.viewer) return;
+    state.worldOn = on;
+    if (on && !state.worldTP) state.worldTP = window.PFWorld.provider(C, () => state.offset || 0);
+    try { state.viewer.scene.setTerrain(new C.Terrain(on ? Promise.resolve(state.worldTP) : state.terrainPromise)); } catch (e) { console.warn(e); }
+  }
+  const worldPasses = () => (state.world ? state.world.passes : []);
 
   /* Aktionen («Store»): jede Änderung läuft hierüber und löst die Neuberechnung aus */
   const actions = {
@@ -553,11 +598,11 @@
     $("roundOpts").classList.toggle("hidden", planner.mode !== "round");
     const loop = planner.mode === "round" || planner.mode === "ziel";
     $("zielOpts").classList.toggle("hidden", planner.mode !== "ziel");
-    $("stichBox").classList.toggle("hidden", !loop || !planner.points.length);
+    $("stichBox").classList.toggle("hidden", !loop || !planner.points.length || !!state.world);
     document.querySelectorAll("#moreOpts .round-only").forEach((x) => x.classList.toggle("hidden", planner.mode !== "round"));
     document.querySelectorAll("#moreOpts .loop-only").forEach((x) => x.classList.toggle("hidden", !loop));
     $("modeHint").textContent = {
-      round: "Start setzen – Vorschläge antippen oder Distanz/Zeit wählen. Du bekommst 3 verschiedene Strecken.",
+      round: "Start setzen – von überall, auch im Ausland – und Fahrzeit wählen: Die App sucht die kurvigsten Runden, die nach dieser Zeit wieder am Start enden. 3 Strecken zur Auswahl.",
       ziel: "Start und Ziel setzen: hin und zurück auf verschiedenen Strassen. Optional Pässe für Hin- und Rückweg wählen.",
       ab: "Normaler Routenplaner: Start und Ziel eingeben (Ort, Adresse oder auf die Karte tippen), beliebig viele Zwischenziele – mit Wegbeschreibung, Navi und GPX.",
       chain: "Pässe antippen – die App verbindet sie in der besten Reihenfolge.",
@@ -678,7 +723,13 @@
       const my = ++searchSeq;
       try {
         const u = `https://api3.geo.admin.ch/rest/services/api/SearchServer?type=locations&sr=4326&limit=8&searchText=${encodeURIComponent(q)}`;
-        const res = (await (await fetch(u)).json()).results || [];
+        // weltweit: Photon (OpenStreetMap-Geocoder von komoot), parallel zur swisstopo-Suche
+        const cam = state.viewer ? C.Cartographic.fromCartesian(state.viewer.camera.positionWC) : null;
+        const pu = `https://photon.komoot.io/api/?limit=6&lang=de&q=${encodeURIComponent(q)}${cam ? `&lon=${(cam.longitude * 180 / Math.PI).toFixed(3)}&lat=${(cam.latitude * 180 / Math.PI).toFixed(3)}` : ""}`;
+        const [res, world] = await Promise.all([
+          fetch(u).then((r) => r.json()).then((d) => d.results || []).catch(() => []),
+          fetch(pu).then((r) => r.json()).then((d) => d.features || []).catch(() => []),
+        ]);
         if (my !== searchSeq) return;
         // Pässe aus der eigenen Liste zuerst
         const ql = q.toLowerCase();
@@ -689,6 +740,10 @@
           const lbl = x.attrs.label.replace(/<[^>]+>/g, "");
           const typ = (x.attrs.label.match(/<i>([^<]+)<\/i>/) || [])[1] || "";
           return { name: lbl.replace(typ, "").trim(), sub: typ, lon: x.attrs.lon, lat: x.attrs.lat };
+        }).slice(0, 5)).concat(world.filter((f) => f.properties && f.properties.name && f.properties.countrycode !== "CH").map((f) => {
+          const pr = f.properties;
+          const sub = [pr.osm_value === "city" || pr.osm_value === "town" || pr.osm_value === "village" ? "Ort" : pr.osm_value === "mountain_pass" ? "Pass" : "", pr.city && pr.city !== pr.name ? pr.city : "", pr.state, pr.country].filter(Boolean).join(" · ");
+          return { name: pr.name + (pr.street && pr.housenumber ? ` (${pr.street} ${pr.housenumber})` : ""), sub, lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1] };
         })).slice(0, 8);
         const sg = document.createElement("div");
         sg.className = "sugg";
@@ -747,7 +802,8 @@
     return out.sort((a, b) => a.d - b.d).slice(0, 3);
   }
   function sugItems() {
-    return SUGGEST.concat([{ key: "eigen", icon: "⏲", label: "Eigene Dauer", h: planner.sugH }]);
+    // weltweit: keine Bündner Stichstrassen-Liste → «Kurven-Stich» entfällt
+    return SUGGEST.filter((x) => !(state.world && x.stich)).concat([{ key: "eigen", icon: "⏲", label: "Eigene Dauer", h: planner.sugH }]);
   }
   const sugBase = (start) => `${start.lon.toFixed(4)},${start.lat.toFixed(4)}|${planner.profile}|${planner.dir == null ? "-" : planner.dir}|${planner.onlyCH ? 1 : 0}|${planner.winter ? 1 : 0}|${planner.minH || 0}|${planner.loud ? 1 : 0}`;
   const sugKeyOf = (base, it) => `${base}|${it.passes ? 1 : it.stich ? 2 : 0}|${driveH(it.h)}`;
@@ -782,14 +838,27 @@
       // noch offene Aufträge des alten Starts werden im Worker abgebrochen → hier neu einreihen
       const todo = items.filter((x) => x.state === "busy");
       planner.sugPending = new Set(todo.map((x) => x.ck));
-      state.sugWorker.postMessage({
-        id: ++suggestSeq, start: { lon: start.lon, lat: start.lat }, profile: planner.profile,
+      const sid = ++suggestSeq;
+      const wasWorld = !!state.world;
+      netFor([start]).then(() => {
+        if (sid !== suggestSeq) return;
+        if (!!state.world !== wasWorld) { planner.sugPending = new Set(); planner.suggest = null; return renderSuggestions(); }
+        const w = state.world;
+        let netMsg = null;
+        if (w && state.sugWorkerNet !== w.key) { netMsg = { key: w.key, data: w.data }; state.sugWorkerNet = w.key; }
+        state.sugWorker.postMessage({
+        id: sid, start: { lon: start.lon, lat: start.lat }, profile: planner.profile, net: netMsg, netKey: w ? w.key : null,
         dir: planner.dir, onlyCH: planner.onlyCH,
         items: todo.map((x) => ({ key: x.ck, h: x.dh, passes: !!x.passes, stich: !!x.stich })),
         summits: routeSummits().map(({ id, lon, lat }) => ({ id, lon, lat })),
         closed: (planner.winter ? closedSummits() : []).concat(planner.loud ? noisySummits() : []).map((x) => [x.lon, x.lat]),
-        ends: curvyEnds().map(({ id, lon, lat }) => ({ id, lon, lat })),
+        ends: (w ? [] : curvyEnds()).map(({ id, lon, lat }) => ({ id, lon, lat })),
         veh: { cruise: VEH[state.vehicle].cruise, aLat: VEH[state.vehicle].aLat },
+        });
+      }).catch(() => {
+        if (sid !== suggestSeq) return;
+        todo.forEach((x) => { planner.sugPending.delete(x.ck); planner.sugCache.set(x.ck, { state: "none", offline: true }); });
+        renderSuggestions();
       });
     }
     if (planner.pause) ensurePois().then(drawSuggestions);
@@ -810,6 +879,7 @@
   }
   function sugLine(it) {
     if (it.state === "busy") return "wird berechnet …";
+    if (it.state === "none" && it.offline) return "Strassendaten nicht erreichbar – später nochmals";
     if (it.state === "none") return planner.onlyCH ? "keine Runde ohne Grenzübertritt" : "keine passende Runde";
     return `${fmt(it.km)} km · ${fmtTime(it.time)}${it.pm ? ` + ${it.pm}′ ☕` : ""} · ${fmt(it.curves, 1)} Kurven/km`;
   }
@@ -981,7 +1051,19 @@
     const ready = planner.mode === "round" ? pts.length >= 1 : planner.mode === "ziel" ? pts.length >= 2 : planner.mode === "chain" ? planner.chain.length + pts.length >= 2 : pts.length >= 2;
     if (!ready) { planner.result = null; renderResult(); return; }
     $("planResult").innerHTML = `<div class="result"><div class="busy">Route wird berechnet …</div></div>`;
-    const net = await ensureNetwork();
+    const routePts = planner.mode === "chain" ? pts.concat(planner.chain.map(passById).filter(Boolean)) : pts;
+    let net;
+    try {
+      if (routePts.length && !state.region && !insideBase(await ensureNetwork(), routePts)) {
+        $("planResult").innerHTML = `<div class="result"><div class="busy">🌍 Strassen rund um ${escapeHtml(pts[0].name || "den Start")} werden aus OpenStreetMap geladen … (beim ersten Mal 10–60 s)</div></div>`;
+      }
+      net = routePts.length ? await netFor(routePts) : await ensureNetwork();
+    } catch (e) {
+      if (seq !== planner.seq) return;
+      planner.result = null;
+      $("planResult").innerHTML = `<div class="result"><div class="note">${e.message === "far" ? "Die Punkte liegen zu weit auseinander für Live-Strassendaten (max. ca. 300 km) – Zwischenziele näher setzen oder in Etappen planen." : "Die Strassendaten aus OpenStreetMap konnten nicht geladen werden (Server ausgelastet oder offline). Bitte in einer Minute nochmals versuchen."}</div></div>`;
+      return;
+    }
     if (seq !== planner.seq) return;
     applyClosed(net);
     let res;
@@ -1079,7 +1161,7 @@
       from: pp[0].name, to: pp[pp.length - 1].name, desc: "",
       coords, m, heights: false, raw: res, repeat: res.repeat != null ? res.repeat : P.repeatShare(res.coords),
       info: { region: "PLAN", pass: "", height: 0, winter: "", notes: [] }, region: "PLAN",
-      waypoints: [],
+      waypoints: [], world: state.world,
     };
     r.time = { moto: speedProf(coords, m, VEH.moto).total, cabrio: speedProf(coords, m, VEH.cabrio).total };
     if (planner.mode === "ziel") { res._via = res._via || viaNames(res, planner.points[1]); r.viaText = viaText(res._via); }
@@ -1140,7 +1222,28 @@
   }
 
   /* Höhen aus dem swisstopo-Geländemodell (Level 14: genug fürs Profil, lädt schnell) */
+  async function worldHeights(coords) {
+    const step = Math.max(1, Math.round(coords.length / 1500));
+    const idx = [];
+    for (let i = 0; i < coords.length; i += step) idx.push(i);
+    if (idx[idx.length - 1] !== coords.length - 1) idx.push(coords.length - 1);
+    const hs = await window.PFWorld.sample(idx.map((i) => coords[i]), 12);
+    const out = coords.map((c) => [c[0], c[1], 0]);
+    for (let k = 0; k < idx.length - 1; k++) {
+      const a = idx[k], b = idx[k + 1];
+      for (let i = a; i <= b; i++) out[i][2] = hs[k] + ((hs[k + 1] - hs[k]) * (i - a)) / Math.max(1, b - a);
+    }
+    return out;
+  }
   async function sampleHeights(coords) {
+    if (state.world) return worldHeights(coords);
+    try {
+      const out = await swissHeights(coords);
+      if (out.every((c) => Number.isFinite(c[2]))) return out;
+    } catch (e) { /* ausserhalb des swisstopo-Geländes */ }
+    return worldHeights(coords);
+  }
+  async function swissHeights(coords) {
     const tp = await state.terrainPromise;
     const step = Math.max(1, Math.round(coords.length / 1500));
     const idx = [];
@@ -1195,6 +1298,7 @@
         <div><b>${r.heights ? "ca. " + fmt(m.maxGrade) + " %" : "…"}</b>max. Steigung</div>
       </div>
       ${r.pause ? `<div class="pause-box"><span class="ic">☕</span><div><b>${escapeHtml(r.pause.name)}</b><small>${r.pause.cat}${r.pause.pass ? ` auf dem ${escapeHtml(r.pause.pass)}` : ""} · nach ${fmt(r.pause.km)} km (ca. ${fmtTime(r.time[state.vehicle] * r.pause.frac)}) · ${r.pause.min} min Pause · Gesamt ${fmtTime(r.time[state.vehicle] + r.pause.min * 60)}</small></div></div>` : ""}
+      ${r.world ? `<div class="note world">🌍 Strassen live aus OpenStreetMap (${fmt(r.world.data.km)} km Netz rund um den Start) – Tempolimits und Pässe dort ohne Gewähr.</div>` : ""}
       ${r.raw && r.raw.gravelM > 50 ? `<div class="note">🪨 Enthält ca. ${fmt(Math.round(r.raw.gravelM / 50) * 50)} m Naturbelag (Schotter) – die einzige Verbindung dorthin, mit dem Töff gut fahrbar, langsam fahren.</div>` : ""}
       ${(() => { const cl = closedOnRoute(r.coords); return cl.length ? `<div class="note winter">❄ Typische Wintersperre: ${cl.map((x) => `<b>${escapeHtml(x.name)}</b> (${escapeHtml(x.winter)})`).join(", ")} – vor der Fahrt die aktuelle Passinfo prüfen (alpen-paesse.ch, TCS).</div>` : ""; })()}
       ${(() => { const nz = noisySummits().filter((x) => r.coords.some((c, i) => i % 3 === 0 && P.dist(c[0], c[1], x.lon, x.lat) < 400)); return nz.length && state.vehicle === "moto" ? `<div class="note">🔇 Lärm-Fahrverbot: ${nz.map((x) => escapeHtml(x.name)).join(", ")} – gesperrt für Motorräder mit über 95 dB Standgeräusch (Fahrzeugausweis prüfen).</div>` : ""; })()}

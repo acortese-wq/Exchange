@@ -405,3 +405,57 @@ test("Routenplaner A → B: Schnellste/Kurvig, Wegbeschreibung, Tauschen, Lärmf
     srv.close();
   }
 });
+
+test("Weltweit: Rundtour von überall – Strassen aus OpenStreetMap, Höhen aus Terrain Tiles", { timeout: 420000 }, async () => {
+  const { chromium, devices } = require("playwright");
+  const fixture = require("./osm-fixture.js");
+  const O = require("../js/osmnet.js");
+  const srv = await serve();
+  const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
+  const errors = [];
+  let overpass = 0;
+  try {
+    const ctx = await browser.newContext({ ...devices["iPhone SE"] });
+    const page = await ctx.newPage();
+    await page.addInitScript(() => { window.PF_TODAY = "2026-07-15"; window.PF_FORCE_OSM = true; });
+    page.on("pageerror", (e) => errors.push(e.message));
+    if (process.env.CESIUM_DIR) {
+      await page.route(/cdn\.jsdelivr\.net\/npm\/cesium@[^/]+\/Build\/Cesium\/(.*)/, (route) => {
+        const rel = route.request().url().replace(/.*\/Build\/Cesium\//, "").split("?")[0];
+        const f = path.join(process.env.CESIUM_DIR, rel);
+        return fs.existsSync(f) ? route.fulfill({ path: f }) : route.fulfill({ status: 404 });
+      });
+    }
+    // Overpass: Antwort aus dem eingebauten Netz (Davos ± 60 km), erster Server «überlastet»
+    await page.route(/overpass/, (route) => {
+      overpass++;
+      if (/overpass-api\.de/.test(route.request().url())) return route.fulfill({ status: 429, body: "busy" });
+      const q = decodeURIComponent(route.request().postData().replace(/^data=/, ""));
+      const m = q.match(/\(([\d.]+),([\d.]+),([\d.]+),([\d.]+)\)/);
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(fixture([+m[2], +m[1], +m[4], +m[3]])) });
+    });
+    await page.route(/photon\.komoot\.io/, (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ features: [] }) }));
+    await page.goto(`http://localhost:${srv.address().port}/`);
+    await page.waitForFunction(() => window.__pf && document.querySelectorAll(".card").length > 0, null, { timeout: 120000 });
+    await page.click('.tab[data-tab="planner"]');
+    await page.evaluate(() => window.__pf.actions.setPoint(0, { lon: 9.836, lat: 46.802, name: "Davos" }));
+    // Vorschläge (Web Worker) mit dem OSM-Netz
+    await page.waitForFunction(() => { const s = window.__pf.planner.suggest; return s && s.items.some((x) => x.state === "ok"); }, null, { timeout: 180000 });
+    // eigene Runde: 3 Std. (Standard für Töfffahrer), kurvigste vorne, Höhen aus Terrain Tiles
+    await page.waitForFunction(() => { const r = window.__pf.planner.result; return r && r.world && r.heights; }, null, { timeout: 180000 });
+    const info = await page.evaluate(() => {
+      const p = window.__pf.planner, r = p.result;
+      return { unit: p.unit, val: p.val, km: r.m.lengthKm, t: r.time.moto, maxH: r.m.maxH, note: (document.querySelector("#planResult .note.world") || {}).textContent || "",
+        curv: p.variants.map((v) => v.curvPerKm) };
+    });
+    assert.equal(info.unit, "h");
+    assert.ok(info.t > 2 * 3600 && info.t < 4 * 3600, `Fahrzeit ${(info.t / 3600).toFixed(1)} h, ${info.km} km`);
+    assert.ok(info.maxH > 1500 && info.maxH < 3200, `Höhe ${info.maxH}`);
+    assert.match(info.note, /OpenStreetMap/);
+    assert.ok(overpass >= 2 && overpass <= 3, `Overpass-Abfragen: ${overpass}`); // einmal laden, dann wiederverwenden
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+    srv.close();
+  }
+});

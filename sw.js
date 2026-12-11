@@ -1,8 +1,8 @@
 /* Passfahrt – Offline-Zwischenspeicher (Urheber: Alessandro Cortese)
    App, Strassennetz und Strecken werden gespeichert: im Funkloch am Pass bleibt die Planung möglich.
    Strategie: sofort aus dem Speicher, im Hintergrund aktualisieren (beim nächsten Start neu). */
-const CACHE = "passfahrt-v1";
-const CORE = ["./", "index.html", "css/app.css", "js/app.js", "js/router.js", "js/metrics.js", "js/passinfo.js", "js/partners.js", "js/zones.js",
+const CACHE = "passfahrt-v2";
+const CORE = ["./", "index.html", "css/app.css", "js/app.js", "js/router.js", "js/metrics.js", "js/passinfo.js", "js/partners.js", "js/zones.js", "js/osmnet.js", "js/world-terrain.js",
   "js/suggest-worker.js", "manifest.webmanifest", "icons/icon-192.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(CORE)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", (e) => {

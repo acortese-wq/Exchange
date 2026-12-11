@@ -4,12 +4,14 @@
 /* global importScripts, PFRouter, PFMetrics, PFZones */
 importScripts("router.js", "metrics.js", "zones.js");
 
-let net = null, zones = null;
+const regions = new Map(); // Strassennetze aus OpenStreetMap (weltweit), vom Hauptprogramm geschickt
+
+let base = null, zones = null;
 const ready = Promise.all([
   Promise.all([
     fetch("../data/network.json").then((r) => r.json()),
     fetch("../data/border.json").then((r) => r.json()).catch(() => null),
-  ]).then(([d, b]) => { net = new PFRouter.Network(d); if (b) net.setBorder(b.rings); }),
+  ]).then(([d, b]) => { base = new PFRouter.Network(d); if (b) base.setBorder(b.rings); }),
   fetch("../data/zones.json").then((r) => r.json()).then((d) => (zones = new PFZones.Zones(d))).catch(() => null),
 ]);
 
@@ -23,10 +25,12 @@ function estimate(coords, veh) {
 
 let latest = 0;
 self.onmessage = async (e) => {
-  const { id, start, profile, items, summits, ends, veh, dir, onlyCH, closed } = e.data;
+  const { id, start, profile, items, summits, ends, veh, dir, onlyCH, closed, netKey } = e.data;
+  if (e.data.net) { regions.set(e.data.net.key, new PFRouter.Network(e.data.net.data)); if (regions.size > 3) regions.delete(regions.keys().next().value); }
   const bearing = dir == null ? null : (dir * Math.PI) / 180;
   latest = Math.max(latest, id);
   await ready;
+  const net = (netKey && regions.get(netKey)) || base;
   if (net.setClosed) net.setClosed(closed || []); // typische Wintersperren meiden
   for (const it of items) {
     await new Promise((r) => setTimeout(r, 0)); // neue Aufträge annehmen
@@ -46,9 +50,10 @@ self.onmessage = async (e) => {
       for (let k = 0; k < 4; k++) {
         const v = gen(km);
         if (!v.length) break;
-        // unter den guten Varianten die zeitlich passendste nach vorne
-        const ev = v.slice(0, 4).map((r) => ({ r, e: estimate(r.coords, veh) }));
-        ev.sort((x, y) => Math.abs(x.e.time - T) - Math.abs(y.e.time - T));
+        // wie ein Töfffahrer: unter den Varianten, die zeitlich passen (±15 %), die kurvigste nach vorne
+        const ev = v.slice(0, 6).map((r) => ({ r, e: estimate(r.coords, veh) }));
+        const fit = (x) => Math.abs(x.e.time - T) / T < 0.15;
+        ev.sort((x, y) => (fit(y) - fit(x)) || (fit(x) ? y.e.curves - x.e.curves : Math.abs(x.e.time - T) - Math.abs(y.e.time - T)));
         const top = ev[0];
         const cand = { v: [top.r].concat(v.filter((r) => r !== top.r)), e: top.e };
         if (!best || Math.abs(cand.e.time - T) < Math.abs(best.e.time - T)) best = cand;
