@@ -354,3 +354,54 @@ test("Wintersperren (11. Dezember): gesperrte Pässe gemieden, Hinweis bei gewä
     srv.close();
   }
 });
+
+test("Routenplaner A → B: Schnellste/Kurvig, Wegbeschreibung, Tauschen, Lärmfilter, Zurück-Taste", { timeout: 360000 }, async () => {
+  const { chromium, devices } = require("playwright");
+  const srv = await serve();
+  const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
+  const errors = [];
+  try {
+    const ctx = await browser.newContext({ ...devices["iPhone SE"] });
+    const page = await ctx.newPage();
+    await page.addInitScript(() => { window.PF_TODAY = "2026-07-15"; });
+    page.on("pageerror", (e) => errors.push(e.message));
+    if (process.env.CESIUM_DIR) {
+      await page.route(/cdn\.jsdelivr\.net\/npm\/cesium@[^/]+\/Build\/Cesium\/(.*)/, (route) => {
+        const rel = route.request().url().replace(/.*\/Build\/Cesium\//, "").split("?")[0];
+        const f = path.join(process.env.CESIUM_DIR, rel);
+        return fs.existsSync(f) ? route.fulfill({ path: f }) : route.fulfill({ status: 404 });
+      });
+    }
+    await page.goto(`http://localhost:${srv.address().port}/`);
+    await page.waitForFunction(() => window.__pf && document.querySelectorAll(".card").length > 0, null, { timeout: 120000 });
+    // neue Runde vorhanden
+    assert.ok(await page.evaluate(() => !!document.querySelector('.card[data-id="runde_bernardino"]')));
+    // Detail öffnen → Zurück-Taste schliesst es wieder
+    await page.evaluate(() => document.querySelector('.card[data-id="julier"]').click());
+    await page.waitForFunction(() => !document.getElementById("tab-detail").classList.contains("hidden"));
+    await page.goBack();
+    await page.waitForFunction(() => document.getElementById("tab-detail").classList.contains("hidden"), null, { timeout: 10000 });
+    await page.click('.tab[data-tab="planner"]');
+    await page.click('#planMode [data-mode="ab"]');
+    assert.ok(await page.isVisible("#abProf"));
+    await page.evaluate(() => document.querySelector('#abProf [data-prof="fast"]').click());
+    await page.evaluate(() => {
+      const a = window.__pf.actions;
+      a.setPoint(0, { lon: 9.532, lat: 46.85, name: "Chur" });
+      a.setPoint(1, { lon: 9.0227, lat: 46.1946, name: "Bellinzona" });
+    });
+    await page.waitForFunction(() => { const p = window.__pf.planner; return p.result && p.result.name === "Chur → Bellinzona" && document.querySelector("#planResult details.steps"); }, null, { timeout: 120000 });
+    const txt = await page.evaluate(() => document.querySelector("#planResult details.steps").textContent);
+    assert.match(txt, /Autobahn/);
+    assert.match(txt, /Ziel: Bellinzona/);
+    await page.click("#swapAB");
+    await page.waitForFunction(() => { const p = window.__pf.planner; return p.result && p.result.name === "Bellinzona → Chur"; }, null, { timeout: 120000 });
+    // Lärm-Fahrverbote
+    await page.evaluate(() => { document.getElementById("moreOpts").open = true; document.getElementById("loudOn").click(); });
+    assert.equal(await page.evaluate(() => window.__pf.planner.loud), true);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+    srv.close();
+  }
+});

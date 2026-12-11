@@ -232,16 +232,18 @@
         polyline: { positions: C.Cartesian3.fromDegreesArray(flat), width: 5, clampToGround: true, material: col.withAlpha(0.9) },
         properties: { routeId: r.id },
       }));
+      if (r.tour) return; // Rundtouren nur als Linie – sonst überlagern sich die Beschriftungen
       const top = r.coords[r.m.summitIndex];
+      const phone = window.innerWidth <= 900;
       state.overview.push(ents.add({
         position: C.Cartesian3.fromDegrees(top[0], top[1], (top[2] || 0) + state.offset + 30),
         point: { pixelSize: 11, color: col, outlineColor: C.Color.WHITE, outlineWidth: 2, disableDepthTestDistance: Number.POSITIVE_INFINITY },
         label: {
-          text: `${r.info.pass}\n${r.m.hairpins} Kehren · ${fmt(r.info.height)} m`,
+          text: phone ? r.info.pass : `${r.info.pass}\n${r.m.hairpins} Kehren · ${fmt(r.info.height)} m`,
           font: "600 13px Inter, Segoe UI, sans-serif", fillColor: C.Color.WHITE, outlineColor: C.Color.fromCssColorString("#0e1622"),
           outlineWidth: 4, style: C.LabelStyle.FILL_AND_OUTLINE, pixelOffset: new C.Cartesian2(0, -24),
           disableDepthTestDistance: Number.POSITIVE_INFINITY, showBackground: false,
-          distanceDisplayCondition: new C.DistanceDisplayCondition(0, 600000),
+          distanceDisplayCondition: new C.DistanceDisplayCondition(0, phone ? 130000 : 260000), // erst beim Hineinzoomen
           translucencyByDistance: new C.NearFarScalar(150000, 1, 400000, 0.65),
         },
         properties: { routeId: r.id },
@@ -352,6 +354,7 @@
   function showDetail(id, fly) {
     const r = state.byId[id];
     if (!r) return;
+    pushNav("detail");
     currentTab = "list";
     document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === "list"));
     ["list", "planner", "saved"].forEach((k) => $("tab-" + k).classList.add("hidden"));
@@ -388,7 +391,7 @@
       ${stayBox([r.to, r.from].concat(routePlaces(r.coords, r.m)))}
       <p class="disclaimer">Messwerte aus swisstopo-Daten berechnet (Kurven ab 35°, Kehren ab 150° Richtungsänderung). Sperrzeiten sind Erfahrungswerte – aktuelle Passzustände vor der Fahrt prüfen: <a href="https://strassen.gr.ch/" target="_blank" rel="noopener">Strasseninfo Graubünden</a>. Fahrzeit ohne Pausen bei angepasstem Tempo, innerorts 50, ausserorts max. 80 km/h.</p>
     </div>`;
-    $("backBtn").onclick = () => { showTab("list"); if (!state.active) flyHome(); };
+    $("backBtn").onclick = () => { popNav("detail"); showTab("list"); if (!state.active) flyHome(); };
     d.querySelectorAll("[data-go]").forEach((b) => (b.onclick = () => startDrive([{ id: r.id, rev: false }], b.dataset.go)));
     const pb = d.querySelector("[data-plan]");
     if (pb) pb.onclick = () => { showTab("planner"); actions.viaPass(r.id); };
@@ -436,13 +439,16 @@
   const today = () => (window.PF_TODAY ? new Date(window.PF_TODAY) : new Date());
   const isClosed = (x) => !!(x && x.winter && INFO.closedOn && INFO.closedOn(x.winter, today()));
   /* Pässe für automatische Touren: Mindesthöhe, ohne gesperrte (falls «Wintersperren beachten») */
-  const routeSummits = () => allSummits().filter((x) => (x.height || 0) >= (planner.minH || 0) && !(planner.winter && isClosed(x)));
+  const routeSummits = () => allSummits().filter((x) => (x.height || 0) >= (planner.minH || 0) && !(planner.winter && isClosed(x)) && !(planner.loud && noisySummits().includes(x)));
   const closedSummits = () => allSummits().filter(isClosed);
+  /* Strecken mit Lärm-Fahrverbot für laute Motorräder (Tirol: Standgeräusch über 95 dB) */
+  const noisySummits = () => allSummits().filter((x) => x.info ? x.info.noise : INFO.summits.some((y) => y.id === x.id && y.noise));
   /* Sperren ins Netz: gewählte Pässe (vom Fahrer ausdrücklich gewünscht) bleiben offen */
   function applyClosed(net) {
     if (!net || !net.setClosed) return;
     const keep = new Set([].concat(planner.chain || [], planner.hin || [], planner.back || []));
-    net.setClosed(planner.winter ? closedSummits().filter((x) => !keep.has(x.id)).map((x) => [x.lon, x.lat]) : []);
+    const block = (planner.winter ? closedSummits() : []).concat(planner.loud ? noisySummits() : []);
+    net.setClosed(block.filter((x) => !keep.has(x.id)).map((x) => [x.lon, x.lat]));
   }
   /* Gesperrte Pässe auf einer Route (für den Hinweis) */
   function closedOnRoute(coords) {
@@ -542,6 +548,7 @@
   function renderPlanner() {
     setSeg("planMode", "mode", planner.mode);
     setSeg("profSeg", "prof", planner.profile);
+    setSeg("abProf", "prof", planner.profile);
     setSeg("roundUnit", "unit", planner.unit);
     $("roundOpts").classList.toggle("hidden", planner.mode !== "round");
     const loop = planner.mode === "round" || planner.mode === "ziel";
@@ -552,7 +559,7 @@
     $("modeHint").textContent = {
       round: "Start setzen – Vorschläge antippen oder Distanz/Zeit wählen. Du bekommst 3 verschiedene Strecken.",
       ziel: "Start und Ziel setzen: hin und zurück auf verschiedenen Strassen. Optional Pässe für Hin- und Rückweg wählen.",
-      ab: "Von A nach B, beliebig viele Zwischenziele.",
+      ab: "Normaler Routenplaner: Start und Ziel eingeben (Ort, Adresse oder auf die Karte tippen), beliebig viele Zwischenziele – mit Wegbeschreibung, Navi und GPX.",
       chain: "Pässe antippen – die App verbindet sie in der besten Reihenfolge.",
     }[planner.mode];
     $("optSum").textContent = [P.PROFILES[planner.profile].label, loop && planner.onlyCH ? "🇨🇭" : "", loop && planner.pause ? "☕" : "",
@@ -563,6 +570,7 @@
     $("onlyCH").checked = !!planner.onlyCH;
     $("pauseOn").checked = !!planner.pause;
     $("winterOn").checked = !!planner.winter;
+    $("loudOn").checked = !!planner.loud;
     setSeg("minHSeg", "h", String(planner.minH || 0));
     const cs = closedSummits();
     $("winterInfo").textContent = cs.length ? `Heute typischerweise gesperrt: ${cs.length} Pässe (${cs.slice(0, 6).map((x) => x.name.replace(/-?pass$/i, "")).join(", ")}${cs.length > 6 ? " …" : ""}) – ohne Gewähr, aktuelle Lage vor der Fahrt prüfen` : "Heute sind typischerweise alle Pässe offen – aktuelle Lage vor der Fahrt prüfen";
@@ -715,8 +723,8 @@
   ];
   // Einstellungen für Rundtouren (bleiben gespeichert)
   const PREF_KEY = "passfahrt.prefs.v1";
-  try { Object.assign(planner, { dir: null, onlyCH: false, pause: false, sugH: 2, stich: false, winter: true, minH: 0 }, JSON.parse(localStorage.getItem(PREF_KEY)) || {}); } catch (e) { /* egal */ }
-  const savePrefs = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify({ dir: planner.dir, onlyCH: planner.onlyCH, pause: planner.pause, sugH: planner.sugH, stich: planner.stich, winter: planner.winter, minH: planner.minH })); } catch (e) { /* egal */ } };
+  try { Object.assign(planner, { dir: null, onlyCH: false, pause: false, sugH: 2, stich: false, winter: true, minH: 0, loud: false }, JSON.parse(localStorage.getItem(PREF_KEY)) || {}); } catch (e) { /* egal */ }
+  const savePrefs = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify({ dir: planner.dir, onlyCH: planner.onlyCH, pause: planner.pause, sugH: planner.sugH, stich: planner.stich, winter: planner.winter, minH: planner.minH, loud: planner.loud })); } catch (e) { /* egal */ } };
   const DIRS = { 0: "Norden", 45: "Nordosten", 90: "Osten", 135: "Südosten", 180: "Süden", 225: "Südwesten", 270: "Westen", 315: "Nordwesten" };
   /* Pause: ab 1¼ h Fahrt 15 min, ab 2½ h 30 min – in der Gesamtzeit eingerechnet */
   const pauseMin = (h) => (!planner.pause || h < 1.25 ? 0 : h >= 2.5 ? 30 : 15);
@@ -741,7 +749,7 @@
   function sugItems() {
     return SUGGEST.concat([{ key: "eigen", icon: "⏲", label: "Eigene Dauer", h: planner.sugH }]);
   }
-  const sugBase = (start) => `${start.lon.toFixed(4)},${start.lat.toFixed(4)}|${planner.profile}|${planner.dir == null ? "-" : planner.dir}|${planner.onlyCH ? 1 : 0}|${planner.winter ? 1 : 0}|${planner.minH || 0}`;
+  const sugBase = (start) => `${start.lon.toFixed(4)},${start.lat.toFixed(4)}|${planner.profile}|${planner.dir == null ? "-" : planner.dir}|${planner.onlyCH ? 1 : 0}|${planner.winter ? 1 : 0}|${planner.minH || 0}|${planner.loud ? 1 : 0}`;
   const sugKeyOf = (base, it) => `${base}|${it.passes ? 1 : it.stich ? 2 : 0}|${driveH(it.h)}`;
 
   function renderSuggestions() {
@@ -779,7 +787,7 @@
         dir: planner.dir, onlyCH: planner.onlyCH,
         items: todo.map((x) => ({ key: x.ck, h: x.dh, passes: !!x.passes, stich: !!x.stich })),
         summits: routeSummits().map(({ id, lon, lat }) => ({ id, lon, lat })),
-        closed: planner.winter ? closedSummits().map((x) => [x.lon, x.lat]) : [],
+        closed: (planner.winter ? closedSummits() : []).concat(planner.loud ? noisySummits() : []).map((x) => [x.lon, x.lat]),
         ends: curvyEnds().map(({ id, lon, lat }) => ({ id, lon, lat })),
         veh: { cruise: VEH[state.vehicle].cruise, aLat: VEH[state.vehicle].aLat },
       });
@@ -1045,7 +1053,7 @@
     if (seq !== planner.seq) return;
     if (!res) {
       planner.result = null;
-      $("planResult").innerHTML = `<div class="result"><div class="note">${planner.mode === "round" && planner.onlyCH ? "Keine Rundtour ohne Grenzübertritt gefunden – Option «Ohne Grenzübertritt» ausschalten oder eine andere Richtung wählen." : "Keine Verbindung gefunden. Liegen alle Punkte in Graubünden an einer befahrbaren Strasse?"}</div></div>`;
+      $("planResult").innerHTML = `<div class="result"><div class="note">${planner.mode === "round" && planner.onlyCH ? "Keine Rundtour ohne Grenzübertritt gefunden – Option «Ohne Grenzübertritt» ausschalten oder eine andere Richtung wählen." : "Keine Verbindung gefunden. Liegen alle Punkte im Kartengebiet (Graubünden und Umgebung) an einer befahrbaren Strasse?"}</div></div>`;
       return;
     }
     useResult(res);
@@ -1189,18 +1197,49 @@
       ${r.pause ? `<div class="pause-box"><span class="ic">☕</span><div><b>${escapeHtml(r.pause.name)}</b><small>${r.pause.cat}${r.pause.pass ? ` auf dem ${escapeHtml(r.pause.pass)}` : ""} · nach ${fmt(r.pause.km)} km (ca. ${fmtTime(r.time[state.vehicle] * r.pause.frac)}) · ${r.pause.min} min Pause · Gesamt ${fmtTime(r.time[state.vehicle] + r.pause.min * 60)}</small></div></div>` : ""}
       ${r.raw && r.raw.gravelM > 50 ? `<div class="note">🪨 Enthält ca. ${fmt(Math.round(r.raw.gravelM / 50) * 50)} m Naturbelag (Schotter) – die einzige Verbindung dorthin, mit dem Töff gut fahrbar, langsam fahren.</div>` : ""}
       ${(() => { const cl = closedOnRoute(r.coords); return cl.length ? `<div class="note winter">❄ Typische Wintersperre: ${cl.map((x) => `<b>${escapeHtml(x.name)}</b> (${escapeHtml(x.winter)})`).join(", ")} – vor der Fahrt die aktuelle Passinfo prüfen (alpen-paesse.ch, TCS).</div>` : ""; })()}
+      ${(() => { const nz = noisySummits().filter((x) => r.coords.some((c, i) => i % 3 === 0 && P.dist(c[0], c[1], x.lon, x.lat) < 400)); return nz.length && state.vehicle === "moto" ? `<div class="note">🔇 Lärm-Fahrverbot: ${nz.map((x) => escapeHtml(x.name)).join(", ")} – gesperrt für Motorräder mit über 95 dB Standgeräusch (Fahrzeugausweis prüfen).</div>` : ""; })()}
       ${planner.mode === "round" && r.repeat > 0.3 ? `<div class="note">Teile der Strecke werden in beide Richtungen gefahren – in dieser Tallage gibt es wenige Rundwege.</div>` : ""}
       ${!r.heights ? `<div class="busy">Höhen werden aus dem Geländemodell geladen …</div>` : ""}
       <div class="acts">
-        <button class="btn primary" data-act="drive" ${r.heights ? "" : "disabled"}>▶ In 3D abfahren</button>
-        <button class="btn" data-act="nav" ${r.heights ? "" : "disabled"}>🧭 Navigation</button>
-        <button class="btn" data-act="gpx">⬇ GPX</button>
-        <button class="btn" data-act="save">⭐ Speichern</button>
-        <button class="btn" data-act="share">🔗 Teilen</button>
-        <button class="btn ghost" data-act="clear">Neu planen</button>
+        <button class="btn primary" data-act="drive" ${r.heights ? "" : "disabled"}>▶ <span class="t">In 3D abfahren</span><span class="ts">3D-Fahrt</span></button>
+        <button class="btn" data-act="nav" ${r.heights ? "" : "disabled"}>🧭 <span class="t">Navigation</span><span class="ts">Navi</span></button>
+        <button class="btn sec" data-act="gpx" title="GPX herunterladen" aria-label="GPX herunterladen">⬇<span class="t"> GPX</span></button>
+        <button class="btn sec" data-act="save" title="Speichern" aria-label="Speichern">⭐<span class="t"> Speichern</span></button>
+        <button class="btn sec" data-act="share" title="Teilen" aria-label="Teilen">🔗<span class="t"> Teilen</span></button>
+        <button class="btn sec ghost" data-act="clear" title="Neu planen" aria-label="Neu planen">✕<span class="t"> Neu planen</span></button>
       </div>
+      ${stepsHtml(r)}
       ${r.heights ? stayBox(routePlaces(r.coords, r.m).concat([r.from])) : ""}
     </div>`;
+  }
+
+  /* Wegbeschreibung wie in einem normalen Routenplaner: Strassenabschnitte mit Abbiegehinweis */
+  function routeSteps(r) {
+    const st = r.raw && r.raw.steps;
+    if (!st || !st.length || !r.m || !r.m.s) return [];
+    const s = r.m.s, c = r.coords, L = s[s.length - 1] || 1, scale = L / Math.max(1, st[st.length - 1].at + st[st.length - 1].m);
+    const idxAt = (d) => { let lo = 0, hi = s.length - 1; while (lo < hi) { const mid = (lo + hi) >> 1; if (s[mid] < d) lo = mid + 1; else hi = mid; } return lo; };
+    const brg = (a, b) => Math.atan2((b[0] - a[0]) * Math.cos(a[1] * Math.PI / 180), b[1] - a[1]) * 180 / Math.PI;
+    return st.map((x, k) => {
+      const at = x.at * scale, i = idxAt(at);
+      let turn = "";
+      if (k > 0) {
+        const a = c[idxAt(Math.max(0, at - 60))], b = c[i], d = c[idxAt(Math.min(L, at + 60))];
+        const t = ((brg(b, d) - brg(a, b) + 540) % 360) - 180;
+        const side = t > 0 ? "rechts" : "links", ab = Math.abs(t);
+        turn = ab < 25 ? "Weiter auf" : ab < 60 ? `Leicht ${side} auf` : ab < 150 ? `${side[0].toUpperCase() + side.slice(1)} abbiegen auf` : "Wenden auf";
+      }
+      const arrow = !k ? "⬆" : /Wenden/.test(turn) ? "↩" : /Leicht rechts/.test(turn) ? "↗" : /Leicht links/.test(turn) ? "↖" : /Rechts/.test(turn) ? "➡" : /Links/.test(turn) ? "⬅" : "⬆";
+      return { i, km: at / 1000, len: x.m * scale / 1000, name: x.name || "Strasse ohne Namen", text: k ? turn : "Start auf", arrow };
+    });
+  }
+  function stepsHtml(r) {
+    const st = routeSteps(r);
+    if (st.length < 2) return "";
+    return `<details class="steps"${planner.mode === "ab" && planner.stepsOpen ? " open" : ""}><summary>🧭 Wegbeschreibung <small>${st.length} Abschnitte</small></summary><ol>
+      ${st.map((x, k) => `<li data-act="step" data-i="${x.i}"><span class="ar">${x.arrow}</span><div><b>${escapeHtml(x.text)} ${escapeHtml(x.name)}</b><small>km ${fmt(x.km, 1)} · ${x.len >= 1 ? fmt(x.len, 1) + " km" : Math.round(x.len * 1000 / 10) * 10 + " m"}</small></div></li>`).join("")}
+      <li class="end"><span class="ar">🏁</span><div><b>${planner.mode === "round" || planner.mode === "ziel" ? "Zurück in " : "Ziel: "}${escapeHtml(planner.mode === "round" || planner.mode === "ziel" ? r.from : r.to)}</b><small>km ${fmt(r.m.lengthKm, 1)}</small></div></li>
+    </ol></details>`;
   }
   const PF_PROFILE_LABEL = () => (planner.mode === "round" ? "Rundtour · " : "") + P.PROFILES[planner.profile].label;
 
@@ -1379,6 +1418,8 @@
     state.camDir = null;
     state.look = { yaw: 0, pitch: 0 };
     document.body.classList.add("drive");
+    document.body.dataset.drive = state.drive;
+    pushNav("drive");
     $("hud").classList.remove("hidden");
     $("camBar").classList.remove("hidden");
     $("hudName").textContent = d.name;
@@ -2071,14 +2112,30 @@
     clearTimeout(toastT);
     toastT = setTimeout(() => t.classList.add("hidden"), 3800);
   }
+  /* Zurück-Taste / Wischgeste (Handy): schliesst Fahrt bzw. Detail statt die App zu verlassen */
+  let ignorePop = false;
+  function pushNav(kind) {
+    if (!(history.state && history.state.pf === kind)) history.pushState({ pf: kind }, "", location.href);
+  }
+  function popNav(kind) {
+    if (history.state && history.state.pf === kind) { ignorePop = true; history.back(); }
+  }
+  window.addEventListener("popstate", () => {
+    if (ignorePop) { ignorePop = false; return; }
+    if (state.active) { exitDrive(true); return; }
+    if (!$("tab-detail").classList.contains("hidden")) { showTab("list"); flyHome(); return; }
+    if (document.body.classList.contains("sheet-full")) document.body.classList.remove("sheet-full");
+  });
+
   function setUrl(p) {
     const u = new URL(location.href);
     ["strecke", "tour", "p"].forEach((k) => u.searchParams.delete(k));
     Object.entries(p).forEach(([k, v]) => v && u.searchParams.set(k, v));
-    history.replaceState(null, "", u);
+    history.replaceState(history.state, "", u); // Marke für die Zurück-Taste behalten
   }
-  function exitDrive() {
+  function exitDrive(fromPop) {
     const d = state.active;
+    if (!fromPop) popNav("drive");
     stopDrive();
     if (d && d.parts[0].id === "plan") { showTab("planner"); fitPlan(); }
     else if (d && d.parts.length === 1) showDetail(d.parts[0].id, true);
@@ -2121,6 +2178,7 @@
     $("dirSeg").onclick = (e) => { const b = e.target.closest("button"); if (b) setRoundOpt("dir", b.dataset.dir === "" ? null : +b.dataset.dir); };
     $("onlyCH").onchange = (e) => setRoundOpt("onlyCH", e.target.checked);
     $("pauseOn").onchange = (e) => setRoundOpt("pause", e.target.checked);
+    $("loudOn").onchange = (e) => { planner.loud = e.target.checked; savePrefs(); planner.suggestKey = null; renderPlanner(); recompute(); };
     $("winterOn").onchange = (e) => { planner.winter = e.target.checked; savePrefs(); planner.suggestKey = null; renderPlanner(); recompute(); };
     $("minHSeg").onclick = (e) => { const b = e.target.closest("button"); if (b) setRoundOpt("minH", +b.dataset.h); };
     $("stichOn").onchange = (e) => setRoundOpt("stich", e.target.checked);
@@ -2160,6 +2218,13 @@
       planner.nextIsVia = true;
     };
     $("addPass").onclick = () => $("passPicker").classList.toggle("hidden");
+    $("abProf").onclick = (e) => { const b = e.target.closest("button"); if (b) actions.setProfile(b.dataset.prof); };
+    $("swapAB").onclick = () => {
+      if (planner.points.length < 2) return toast("Zuerst Start und Ziel setzen.");
+      planner.points.reverse();
+      renderPlanner(); recompute();
+    };
+    $("planResult").addEventListener("toggle", (e) => { if (e.target.matches("details.steps")) planner.stepsOpen = e.target.open; }, true);
     $("passPicker").onclick = (e) => { const b = e.target.closest("[data-pass]"); if (b) { actions.viaPass(b.dataset.pass); $("passPicker").classList.add("hidden"); } };
     $("planPoints").addEventListener("input", (e) => { if (e.target.matches("input[data-i]")) onSearchInput(e.target); });
     $("planPoints").addEventListener("click", (e) => {
@@ -2173,6 +2238,12 @@
     $("planResult").onclick = (e) => {
       const v = e.target.closest("[data-var]");
       if (v) return actions.selectVariant(+v.dataset.var);
+      const st = e.target.closest("[data-act=step]");
+      if (st && planner.result) {
+        const c = planner.result.coords[+st.dataset.i];
+        if (c) state.viewer.camera.flyTo({ destination: C.Cartesian3.fromDegrees(c[0], c[1] - 0.025, (c[2] || 1000) + 2500), orientation: { heading: 0, pitch: C.Math.toRadians(-50), roll: 0 }, duration: 1.2 });
+        return;
+      }
       const b = e.target.closest("[data-act]"); if (b && !b.disabled) resultAction(b.dataset.act);
     };
     $("savedList").onclick = (e) => {
@@ -2181,13 +2252,42 @@
       if (o) { const x = list.find((y) => y.id === o.dataset.open); if (x) openPlan(x.plan); }
       if (rm && confirm("Diese Tour löschen?")) { localStorage.setItem(SAVE_KEY, JSON.stringify(list.filter((y) => y.id !== rm.dataset.rm))); renderSaved(); }
     };
-    // Bottom-Sheet (Handy): Griff tippen = nächste Grösse
-    $("grabber").onclick = () => {
+    // Bottom-Sheet (Handy): Griff ziehen (rastet ein: klein / halb / gross) oder tippen = nächste Grösse
+    const sheet = $("side"), grab = $("grabber");
+    const snapTo = (k) => {
       const b = document.body.classList;
-      if (b.contains("sheet-peek")) b.remove("sheet-peek");
-      else if (!b.contains("sheet-full")) b.add("sheet-full");
-      else { b.remove("sheet-full"); b.add("sheet-peek"); }
+      b.toggle("sheet-peek", k === "peek"); b.toggle("sheet-full", k === "full");
     };
+    let sDrag = null;
+    grab.addEventListener("pointerdown", (e) => {
+      if (window.innerWidth > 900) return;
+      sDrag = { y: e.clientY, h: sheet.getBoundingClientRect().height, moved: false };
+      grab.setPointerCapture(e.pointerId);
+      sheet.style.transition = "none";
+    });
+    grab.addEventListener("pointermove", (e) => {
+      if (!sDrag) return;
+      const dy = e.clientY - sDrag.y;
+      if (Math.abs(dy) > 6) sDrag.moved = true;
+      if (sDrag.moved) sheet.style.height = Math.max(110, Math.min(window.innerHeight * 0.92, sDrag.h - dy)) + "px";
+    });
+    const endDrag = (e) => {
+      if (!sDrag) return;
+      const d = sDrag; sDrag = null;
+      sheet.style.transition = ""; sheet.style.height = "";
+      const b = document.body.classList;
+      if (!d.moved) { // Tippen
+        if (b.contains("sheet-peek")) snapTo("half"); else if (!b.contains("sheet-full")) snapTo("full"); else snapTo("peek");
+        return;
+      }
+      const h = d.h - (e.clientY - d.y), H = window.innerHeight;
+      const marks = [["peek", 150], ["half", H * 0.46], ["full", H * 0.88]];
+      // Schwung in Zugrichtung bevorzugen
+      const target = h + (e.clientY < d.y ? 40 : -40);
+      snapTo(marks.reduce((a, m) => (Math.abs(m[1] - target) < Math.abs(a[1] - target) ? m : a))[0]);
+    };
+    grab.addEventListener("pointerup", endDrag);
+    grab.addEventListener("pointercancel", endDrag);
     // Klick auf die Karte setzt Punkte (im Tab «Planen»)
     const mapHandler = new C.ScreenSpaceEventHandler(state.viewer.scene.canvas);
     mapHandler.setInputAction((ev) => {
@@ -2227,11 +2327,12 @@
       if (b.dataset.drive === "nav" && state.drive !== "nav") { state.drive = "nav"; startNav(); }
       else if (b.dataset.drive !== "nav" && state.drive === "nav") stopNav();
       state.drive = b.dataset.drive; setSeg("driveSeg", "drive", state.drive);
+      document.body.dataset.drive = state.drive;
       $("tlSel").disabled = state.drive === "self";
       if (state.drive === "self") toast("↑/W = Gas, ↓/S = Bremse – auf dem Handy die Bildschirmhälften gedrückt halten.");
     };
     $("tlSel").onchange = (e) => (state.timeScale = parseFloat(e.target.value));
-    $("exitDrive").onclick = exitDrive;
+    $("exitDrive").onclick = () => exitDrive();
     $("profile").onclick = (e) => {
       const d = state.active; if (!d) return;
       const r = e.target.getBoundingClientRect();
@@ -2322,3 +2423,8 @@
   }
   main();
 })();
+
+/* Offline-Zwischenspeicher (sw.js): App und Daten bleiben im Funkloch verfügbar */
+if ("serviceWorker" in navigator && location.protocol === "https:") {
+  window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+}

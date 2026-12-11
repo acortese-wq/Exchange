@@ -328,6 +328,7 @@
       const penalty = opts.avoidRepeat ? new Set() : null;
       if (penalty) penalty.factor = opts.repeatFactor || 20;
       const legs = [];
+      const allEdges = [];
       let cost = 0, gravelM = 0;
       for (let i = 0; i < snaps.length - 1; i++) {
         const l = this.leg(snaps[i], snaps[i + 1], prof, penalty);
@@ -340,9 +341,35 @@
         }
         if (penalty) l.edges.forEach((e) => penalty.add(e));
         l.edges.forEach((e) => { if (this.egravel[e]) gravelM += this.elen[e]; });
+        for (const e of l.edges) if (allEdges[allEdges.length - 1] !== e) allEdges.push(e);
       }
       const out = this.describe(coords, snaps, cost);
       out.gravelM = gravelM;
+      out.steps = this.steps(allEdges, out.lengthKm * 1000);
+      return out;
+    }
+
+    /* Wegbeschreibung: Kantenfolge zu Strassenabschnitten zusammenfassen
+       → [{ name, cls, at (m ab Start), m (Länge) }] – Längen auf die Routenlänge skaliert */
+    steps(edges, total) {
+      let g = [];
+      for (const e of edges) {
+        const name = this.names[this.ename[e]] || (this.ecls[e] === 0 ? "Autobahn / Autostrasse" : "");
+        const last = g[g.length - 1];
+        if (last && (!name || name === last.name)) { last.m += this.elen[e]; last.cls = Math.min(last.cls, this.ecls[e]); continue; }
+        if (last && !last.name && name) { last.name = name; last.m += this.elen[e]; continue; }
+        g.push({ name, cls: this.ecls[e], m: this.elen[e] });
+      }
+      // kurze Zwischenstücke (Kreisel, Verzweigungen) dem Vorgänger zuschlagen
+      const out = [];
+      for (const x of g) {
+        const last = out[out.length - 1];
+        if (last && (x.name === last.name || x.m < 150)) last.m += x.m;
+        else out.push(x);
+      }
+      const sum = out.reduce((a, x) => a + x.m, 0) || 1;
+      let at = 0;
+      for (const x of out) { x.m = (x.m * total) / sum; x.at = at; at += x.m; }
       return out;
     }
 

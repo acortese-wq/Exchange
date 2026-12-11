@@ -9,6 +9,13 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><path d='M4 54 L24 18 L34 34 L42 24 L60 54 Z' fill='%23ff6b1a'/><path d='M24 18 L29 27 L24 24 L19 27 Z' fill='white'/></svg>">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/cesium@1.148.1/Build/Cesium/Widgets/widgets.css">
   <link rel="stylesheet" href="css/app.css">
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#0e1622">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Passfahrt">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
 </head>
 <body>
   <div id="viewer"></div>
@@ -61,14 +68,22 @@
       <div class="seg big" id="planMode">
         <button data-mode="round" class="active">Rundtour</button>
         <button data-mode="ziel">🎯 Ziel</button>
-        <button data-mode="ab">A → B</button>
+        <button data-mode="ab">🧭 Route</button>
         <button data-mode="chain">🔗 Pässe</button>
       </div>
       <p class="mode-hint" id="modeHint"></p>
       <div id="planPoints" class="points"></div>
-      <div class="row-actions" id="abActions">
-        <button class="btn small" id="addVia">＋ Zwischenziel</button>
-        <button class="btn small" id="addPass">⛰ Über einen Pass</button>
+      <div id="abActions">
+        <div class="seg small ab-prof" id="abProf">
+          <button data-prof="fast">🚀 Schnellste</button>
+          <button data-prof="curvy" class="active">〰 Kurvig</button>
+          <button data-prof="extra">🌀 Extra kurvig</button>
+        </div>
+        <div class="row-actions">
+          <button class="btn small" id="addVia">＋ Zwischenziel</button>
+          <button class="btn small" id="swapAB" title="Start und Ziel tauschen">⇅ Tauschen</button>
+          <button class="btn small" id="addPass">⛰ Über einen Pass</button>
+        </div>
       </div>
       <div id="passPicker" class="pass-picker hidden"></div>
       <div id="chainOpts" class="chain-opts hidden">
@@ -107,6 +122,7 @@
             <div class="seg small" id="minHSeg"><button data-h="0" class="active">alle</button><button data-h="1000">1000 m</button><button data-h="1500">1500 m</button><button data-h="2000">2000 m</button></div></div>
           <label class="toggle-row"><input type="checkbox" id="pauseOn"><span>☕ Pausenstopp einplanen</span><small>Passrestaurant, Hospiz, Café oder Gasthaus etwa zur Halbzeit – 15 bis 30 min eingerechnet</small></label>
         </div>
+        <label class="toggle-row"><input type="checkbox" id="loudOn"><span>🔇 Lärm-Fahrverbote meiden</span><small>für Töffs mit über 95 dB Standgeräusch (Tirol, z. B. Hahntennjoch)</small></label>
         <label class="toggle-row"><input type="checkbox" id="winterOn" checked><span>❄ Wintersperren beachten</span><small id="winterInfo">typische Sperrzeiten der Pässe meiden</small></label>
       </details>
       <p class="hint" id="planHint">Tippe auf die Karte oder suche einen Ort, um den Start zu setzen.</p>

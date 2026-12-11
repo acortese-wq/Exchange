@@ -61,6 +61,13 @@ Messwerte sind aus Geodaten berechnet, Sperrzeiten sind Erfahrungswerte – vor 
 - **15 zusätzliche Pässe**: Stilfserjoch, Gavia, Mortirolo, Forcola di Livigno, Eira, Foscagno, Tonale, Aprica, Reschen, Silvretta, Arlberg, Flexen, Hochtannberg, Furkajoch, Faschinajoch.
 - Ortssuche findet auch Orte im Ausland (Chiavenna, Bormio, Livigno …).
 
+## Neu: Routenplaner, San Bernardino–Lukmanier, Handy-Bedienung
+
+- **🧭 Route** (früher «A → B») funktioniert wie ein normaler Routenplaner: Ort oder Adresse suchen (swisstopo-Suche), Zwischenziele, **Schnellste / Kurvig / Extra kurvig** direkt sichtbar, **⇅ Tauschen**, **Wegbeschreibung** mit Strassennamen und Abbiegehinweisen (antippen → Kamera fliegt hin), dazu Navi und GPX.
+- **San Bernardino – Lukmanier-Runde ab Chur** (266 km): Via Mala, alte Passstrasse über den San Bernardino (nicht durch den Tunnel), Misox, Bellinzona, Bleniotal, Lukmanier, Rheinschlucht.
+- **Handy**: Bottom-Sheet ziehen (klein/halb/gross), feste Aktionsleiste (3D-Fahrt/Navi), Zurück-Geste schliesst Detail und Fahrt, aufgeräumte Übersichtskarte, Navi-Anzeige gestapelt; als App auf den Home-Bildschirm installierbar (Manifest + Service Worker, Offline-Cache).
+- **🔇 Lärm-Fahrverbote meiden** (Tirol, z. B. Hahntennjoch – Töffs über 95 dB Standgeräusch).
+
 ## Neu: Klassiker-Touren und Auslandpässe in 3D
 
 `data/tours.json` (gebaut mit `node tools/build_tours.js`) enthält 27 weitere Strecken mit Kehren-Zähler, Höhenprofil, Einschätzung und 3D-Fahrt:
