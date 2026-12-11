@@ -31,6 +31,7 @@ BORDER = os.path.join(B.CACHE_DIR, "kanton_gr.json")
 DRIVABLE = {0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 20, 21}
 HIGHWAY = {0, 1, 2}
 RESTRICTED = {1400, 1800, 1900, 2000}  # Fahrverbote u. ä. auf Nebenstrassen
+PASS_ROADS = {"Pragelstrasse", "Richisauerstrasse"}  # Passstrassen mit nur zeitweisem Fahrverbot (Wochenende) – trotzdem aufnehmen
 # Verbindungen zwischen den ausserkantonalen Pässen (lon, lat)
 CONNECTORS = [
     [(8.594, 46.636), (8.59, 46.67), (8.6, 46.707), (8.64, 46.74), (8.67, 46.77), (8.65, 46.82), (8.64, 46.88)],  # Andermatt – Wassen – Amsteg – Erstfeld – Altdorf
@@ -40,6 +41,20 @@ CONNECTORS = [
      (9.2, 47.12), (9.31, 47.12), (9.39, 47.09), (9.44, 47.05), (9.5, 47.03)],                                # Linthal – Glarus – Walensee – Sargans
     [(8.9447, 46.5297), (8.94, 46.455), (8.955, 46.44), (8.975, 46.425), (8.98, 46.405), (8.9697, 46.3592),
      (8.909, 46.379), (8.874, 46.401), (8.84, 46.44), (8.7967, 46.4775), (8.74, 46.49), (8.6097, 46.5283)],                                                                       # Olivone – Biasca – Leventina – Airolo
+    # Pässe der Nachbarkantone (St. Gallen, Appenzell, Glarus/Schwyz, Tessin)
+    [(9.44, 47.05), (9.48, 47.07), (9.49, 47.12), (9.47, 47.17), (9.44, 47.2), (9.40, 47.205), (9.35, 47.2), (9.31, 47.2),
+     (9.28, 47.192), (9.25, 47.188), (9.225, 47.195), (9.19, 47.225), (9.15, 47.25), (9.12, 47.265), (9.09, 47.3)],                              # Sargans – Buchs – Wildhaus – Toggenburg – Wattwil
+    [(9.19, 47.225), (9.22, 47.24), (9.27, 47.245), (9.304, 47.254), (9.29, 47.29), (9.28, 47.32)],            # Neu St. Johann – Schwägalp – Urnäsch
+    [(9.28, 47.32), (9.35, 47.325), (9.41, 47.33), (9.45, 47.36), (9.4654, 47.362), (9.5, 47.37), (9.55, 47.38)],  # Urnäsch – Appenzell – Gais – Stoss – Altstätten
+    [(9.45, 47.36), (9.46, 47.385), (9.47, 47.405), (9.5028, 47.396), (9.53, 47.385), (9.55, 47.38)],         # Gais – Trogen – Ruppen – Altstätten
+    [(9.47, 47.17), (9.5, 47.26), (9.56, 47.32), (9.55, 47.38)],                                               # Rheintal Buchs – Oberriet – Altstätten
+    [(9.09, 47.3), (9.06, 47.28), (9.047, 47.266), (9.02, 47.24), (8.99, 47.22), (9.0, 47.18), (9.06, 47.135), (9.1, 47.13)],  # Wattwil – Ricken – Uznach – Weesen
+    [(9.06, 47.06), (9.02, 47.04), (8.98, 47.03), (8.92, 47.01), (8.8695, 46.999), (8.80, 46.98), (8.76, 46.97),
+     (8.70, 46.99), (8.65, 47.02), (8.61, 46.995), (8.62, 46.95), (8.625, 46.905), (8.64, 46.88)],                  # Netstal – Klöntal – Pragel – Muotathal – Schwyz – Axen – Altdorf
+    [(9.11, 46.24), (9.07, 46.23), (9.04, 46.21), (9.02, 46.19), (9.0, 46.17), (8.95, 46.155), (8.907, 46.139), (8.92, 46.125)],  # San Vittore – Bellinzona – Monte Ceneri
+    [(8.9697, 46.3592), (9.0, 46.3), (9.02, 46.25), (9.02, 46.19)],                                            # Biasca – Bellinzona
+    [(9.4116, 46.8562), (9.43, 46.89), (9.44, 46.91), (9.45, 46.95), (9.47, 46.98), (9.49, 47.0), (9.50, 47.01)],  # Kunkelspass – Vättis – Pfäfers – Bad Ragaz
+    [(8.95, 46.155), (8.89, 46.15), (8.84, 46.145), (8.845, 46.12), (8.8453, 46.1106), (8.826, 46.094)],       # Cadenazzo – Vira – Alpe di Neggia – Indemini
 ]
 
 
@@ -84,7 +99,7 @@ def keep(p):
         return False
     if p.get("belagsart") == 200:  # Naturbelag
         return False
-    if oa in (10, 11, 20, 21, 3, 4, 5, 6) and p.get("verkehrsbeschraenkung") in RESTRICTED:
+    if oa in (10, 11, 20, 21, 3, 4, 5, 6) and p.get("verkehrsbeschraenkung") in RESTRICTED and p.get("strassenname") not in PASS_ROADS:
         return False
     return True
 
@@ -139,7 +154,7 @@ def main():
             for r in json.load(f)["routes"]:
                 parts.append(LineString([(c[0], c[1]) for c in r["coords"][::5]]).buffer(0.012))
     for line in CONNECTORS:
-        parts.append(LineString(line).buffer(0.02))
+        parts.append(LineString(line).buffer(0.03))
     parts.append(box(9.47, 47.04, 9.64, 47.28))  # Liechtenstein
     area = unary_union(parts)
     tiles = tiles_for(area)

@@ -173,6 +173,19 @@ test("Alle Strecken verbunden: Netz ist eine einzige Komponente, jede Strecke/To
     assert.ok(res, `${r.id} nicht erreichbar`);
   }
   assert.ok(routes.length >= 20 && tours.length >= 20 || routes.length >= 20);
+  // alle Pässe aus dem Steckbrief (inkl. Nachbarkantone, Tirol, Lombardei) liegen am Netz und sind ab Chur erreichbar
+  global.window = global.window || {};
+  require("../js/passinfo.js");
+  const SM = window.PFInfo.summits;
+  for (const id of ["wolfgang", "kunkels", "luzisteig", "wildhaus", "schwaegalp", "pragel", "ceneri", "neggia", "piller", "hahntennjoch", "kaunertal", "sanmarco"]) {
+    assert.ok(SM.some((x) => x.id === id), `Pass ${id} fehlt`);
+  }
+  const own = new Set(routes.concat(tours).map((r) => r.id)); // Pässe mit eigener 3D-Strecke: Passhöhe kommt aus der Strecke
+  for (const x of SM) {
+    const s = net.snap(x.lon, x.lat);
+    if (!own.has(x.id)) assert.ok(s && s.d < 60, `${x.id}: ${s && s.d.toFixed(0)} m neben dem Netz`);
+    assert.ok(net.route([CHUR, [x.lon, x.lat]], "fast"), `${x.id} nicht erreichbar`);
+  }
   // abgelegene Talenden (früher abgeschnitten): hinteres Safiental, Göschenen
   for (const p of [[9.2785, 46.6395], [8.5875, 46.667]]) {
     const s = net.snap(p[0], p[1]);

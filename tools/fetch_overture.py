@@ -30,7 +30,30 @@ import build_routes as B  # noqa: E402
 
 RELEASE = os.environ.get("OVERTURE_RELEASE", "2026-11-18.0")
 BBOX = (8.9, 46.1, 10.75, 47.3)  # Comersee-Nord, Veltlin, Stilfserjoch, Gavia, Reschen, Silvretta, Arlberg, Vorarlberg
+# Zusätzliche Korridore (lon, lat) zu Pässen ausserhalb des Rechtecks; Puffer ca. 1.5 km
+EXTRA = [
+    [(10.566, 47.14), (10.62, 47.15), (10.68, 47.19), (10.74, 47.23)],                                       # Landeck – Imst
+    [(10.62, 47.12), (10.65, 47.13), (10.676, 47.135), (10.73, 47.165), (10.75, 47.21)],                     # Fliess – Pillerhöhe – Wenns – Arzl
+    [(10.74, 47.24), (10.70, 47.275), (10.674, 47.29), (10.62, 47.31), (10.55, 47.34), (10.43, 47.31),
+     (10.43, 47.29), (10.34, 47.26), (10.29, 47.24), (10.18, 47.25)],                                          # Imst – Hahntennjoch – Lechtal – Warth
+    [(10.74, 47.24), (10.79, 47.28), (10.84, 47.32), (10.83, 47.36), (10.89, 47.38), (10.88, 47.40)],         # Imst – Nassereith – Fernpass – Lermoos
+    [(10.66, 47.08), (10.75, 47.03), (10.73, 46.95), (10.72, 46.86)],                                          # Prutz – Kaunertaler Gletscherstrasse
+    [(9.6, 47.24), (9.66, 47.30), (9.69, 47.36), (9.74, 47.41), (9.81, 47.42), (9.86, 47.41), (9.9, 47.38),
+     (9.95, 47.35), (9.98, 47.32), (10.02, 47.31), (10.09, 47.26)],                                                                            # Rheintal – Dornbirn – Bödele – Bregenzerwald – Schröcken
+    [(9.57, 46.135), (9.59, 46.1), (9.6253, 46.0353), (9.67, 46.01), (9.66, 45.97)],                          # Morbegno – Passo San Marco – Mezzoldo
+    [(10.3, 46.16), (10.28, 46.12), (10.29, 46.08), (10.24, 46.05), (10.205, 46.035), (10.155, 45.99)],       # Val Camonica – Passo del Vivione – Schilpario
+]
 OUT = os.path.join(B.CACHE_DIR, "overture_roads.json")
+
+
+def area_shape():
+    from shapely.geometry import LineString
+    return unary_union([box(*BBOX)] + [LineString(c).buffer(0.03) for c in EXTRA])
+
+
+MAX_LON = 10.89  # swisstopo-Terrain (3D und Höhenprofil) reicht bis ca. 10.9° Ost
+AREA = area_shape()
+AREA_P = prep(AREA)
 CH_FILE = os.path.join(B.CACHE_DIR, "ch_fl.json")
 
 # Overture-Klasse → eigene Klasse (0 Autobahn, 1 Haupt, 2 Verbindung, 3 Neben)
@@ -64,7 +87,7 @@ def s3():
 
 def overlaps(rg, idx):
     st = {k: rg.column(i).statistics for k, i in idx.items()}
-    w, s, e, n = BBOX
+    w, s, e, n = AREA.bounds
     return not (st["xmax"].max < w or st["xmin"].min > e or st["ymax"].max < s or st["ymin"].min > n)
 
 
@@ -104,7 +127,6 @@ def fetch_localities(fs):
     base = f"overturemaps-us-west-2/release/{RELEASE}/theme=divisions/type=division/"
     files = [i.path for i in fs.get_file_info(pfs.FileSelector(base)) if i.path.endswith(".parquet")]
     ch = prep(ch_fl_shape())
-    w, s, e, n = BBOX
     out = []
     for path in files:
         pf = pq.ParquetFile(path, filesystem=fs)
@@ -119,7 +141,7 @@ def fetch_localities(fs):
                 if r["subtype"] not in ("locality", "localadmin") or r["class"] in ("hamlet", "neighborhood"):
                     continue
                 pt = wkb.loads(r["geometry"])
-                if not (w <= pt.x <= e and s <= pt.y <= n) or ch.contains(pt):
+                if not AREA_P.contains(pt) or ch.contains(pt):
                     continue
                 out.append({"n": (r["names"] or {}).get("primary") or "", "x": round(pt.x, 5), "y": round(pt.y, 5),
                             "p": r.get("population") or 0, "c": r["class"]})
@@ -146,8 +168,8 @@ def main():
     print(f"{len(groups)} Blöcke betroffen ({time.time() - t0:.0f} s)")
 
     ch = prep(ch_fl_shape())
-    area = box(*BBOX)
-    w, s, e, n = BBOX
+    area = AREA_P
+    w, s, e, n = AREA.bounds
     out = []
     done = [0]
 
@@ -165,9 +187,11 @@ def main():
             if cls is None or not surface_ok(r["road_surface"]) or denied(r["access_restrictions"]):
                 continue
             geom = wkb.loads(r["geometry"])
-            if geom.geom_type != "LineString" or not geom.intersects(area):
+            if geom.geom_type != "LineString" or not area.intersects(geom):
                 continue
             coords = [[round(x, 6), round(y, 6)] for x, y in geom.coords]
+            if max(c[0] for c in coords) > MAX_LON:
+                continue
             # nur Abschnitte, die (teilweise) ausserhalb CH/FL liegen
             if all(ch.contains(shape({"type": "Point", "coordinates": c})) for c in (coords[0], coords[len(coords) // 2], coords[-1])):
                 continue
@@ -183,7 +207,7 @@ def main():
     towns = fetch_localities(fs)
     print(f"{len(towns)} Ortschaften (Ausland)")
     B.save_cache(TOWNS, {"source": f"Overture Maps {RELEASE} divisions", "towns": towns})
-    B.save_cache(OUT, {"source": f"Overture Maps {RELEASE} (ODbL, © OpenStreetMap-Mitwirkende)", "bbox": BBOX, "roads": out})
+    B.save_cache(OUT, {"source": f"Overture Maps {RELEASE} (ODbL, © OpenStreetMap-Mitwirkende)", "bbox": BBOX, "extra": EXTRA, "roads": out})
 
 
 if __name__ == "__main__":

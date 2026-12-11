@@ -127,7 +127,7 @@ def main():
             parts.append(LineString([(c[0], c[1]) for c in r["coords"][::5]]).buffer(0.012))
     from shapely.geometry import LineString
     for line in N.CONNECTORS:
-        parts.append(LineString(line).buffer(0.02))
+        parts.append(LineString(line).buffer(0.03))
     parts.append(box(9.47, 47.04, 9.64, 47.28))
     area = unary_union(parts)
     tiles = N.tiles_for(area, tl=0.03, tw=0.04)

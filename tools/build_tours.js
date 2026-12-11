@@ -93,6 +93,17 @@ const W = {
   "Laax": [9.255, 46.807],
   "Trin": [9.36, 46.829],
   "Domat/Ems": [9.452, 46.834],
+  // Nachbarkantone und Tirol (neue Pässe)
+  "Buchs SG": [9.4717, 47.1667], Gams: [9.4417, 47.2042], Wildhaus: [9.3504, 47.2033], Unterwasser: [9.3086, 47.1975],
+  "Neu St. Johann": [9.1931, 47.2303], Schwägalp: [9.3038, 47.2536], Urnäsch: [9.28, 47.3167], Appenzell: [9.4092, 47.3306],
+  Gais: [9.4536, 47.3611], Stoss: [9.4654, 47.362], Altstätten: [9.5461, 47.3775], Oberriet: [9.5672, 47.3206],
+  Pragelpass: [8.8695, 46.9992], Muotathal: [8.76, 46.9772], Schwyz: [8.6544, 47.0207], Brunnen: [8.6078, 46.9939],
+  Flüelen: [8.6247, 46.9047], Netstal: [9.0569, 47.0633], Klöntalersee: [8.98, 47.03],
+  Fliess: [10.6178, 47.1206], Pillerhöhe: [10.676, 47.135], Wenns: [10.7314, 47.1675], Imst: [10.7397, 47.2392],
+  Hahntennjoch: [10.672, 47.291], Elmen: [10.5444, 47.3375], Steeg: [10.2944, 47.2417],
+  Tamins: [9.4069, 46.8297], Kunkelspass: [9.4116, 46.8562], Vättis: [9.4433, 46.9108], Pfäfers: [9.5017, 46.9878],
+  "Bad Ragaz": [9.5025, 47.005], Maienfeld: [9.53, 47.0094], "St. Luzisteig": [9.5292, 47.0286], Balzers: [9.5003, 47.0667],
+  Trübbach: [9.4789, 47.0717],
 };
 const wp = (...names) => names.map((n) => { if (!W[n]) throw new Error("Wegpunkt fehlt: " + n); return { name: n, lon: W[n][0], lat: W[n][1] }; });
 
@@ -136,6 +147,11 @@ const TOURS = [
   { id: "runde_unterengadin", tour: true, stich: true, name: "Unterengadin – Samnaun – Ftan", desc: "Von Scuol durchs Inntal nach Martina, die Felsgalerien hinauf ins zollfreie Samnaun, zurück und über die Höhenstrasse nach Ftan und Ardez.", w: wp("Scuol", "Martina", "Samnaun", "Martina", "Scuol", "Ftan", "Ardez", "Scuol") },
   { id: "runde_bergell_muestair", tour: true, stich: true, name: "Ofenpass – Val Müstair – Lü", desc: "Über den Ofenpass durch den Nationalpark ins Val Müstair, die Kehren hinauf nach Lü und zurück ins Engadin.", w: wp("Zernez", "Ofenpass", "Fuldera", "Lü", "Fuldera", "Valchava", "Santa Maria", "Valchava", "Fuldera", "Ofenpass", "Zernez") },
   { id: "runde_bergell", tour: true, stich: true, name: "Maloja – Bergell – Soglio", desc: "Die Maloja-Kehren hinunter ins Bergell, die schmale Strasse hinauf nach Soglio («Schwelle zum Paradies») und wieder zurück übers Engadin.", w: wp("St. Moritz", "Silvaplana", "Malojapass", "Vicosoprano", "Promontogno", "Soglio", "Promontogno", "Vicosoprano", "Malojapass", "Silvaplana", "St. Moritz") },
+  // ---- Nachbarkantone, Liechtenstein und Tirol
+  { id: "runde_saentis", tour: true, name: "Säntis-Runde: Wildhaus – Schwägalp – Stoss", desc: "Vom Rheintal über den Wildhauserpass ins Toggenburg, unter dem Säntis über die Schwägalp ins Appenzellerland und über den Stoss steil hinunter ins Rheintal.", w: wp("Buchs SG", "Gams", "Wildhaus", "Unterwasser", "Neu St. Johann", "Schwägalp", "Urnäsch", "Appenzell", "Gais", "Stoss", "Altstätten", "Oberriet", "Buchs SG") },
+  { id: "runde_pragel", tour: true, name: "Klausen–Pragel-Runde", desc: "Über den Klausen mit dem Urnerboden nach Altdorf, der Axenstrasse entlang nach Schwyz, durchs Muotathal über den schmalen Pragelpass und dem Klöntalersee entlang zurück nach Glarus.", w: wp("Glarus", "Linthal", "Klausenpass", "Altdorf", "Flüelen", "Brunnen", "Schwyz", "Muotathal", "Pragelpass", "Klöntalersee", "Netstal", "Glarus") },
+  { id: "runde_tirol", tour: true, name: "Tiroler Pässe: Piller – Hahntennjoch – Flexen", desc: "Von Landeck über die Pillerhöhe ins Pitztal, nach Imst und über das steile Hahntennjoch ins Lechtal, via Warth und Lech über den Flexenpass nach St. Anton und zurück nach Landeck.", w: wp("Landeck", "Fliess", "Pillerhöhe", "Wenns", "Imst", "Hahntennjoch", "Elmen", "Steeg", "Warth", "Lech", "Zürs", "Flexenpass", "St. Anton", "Landeck") },
+  { id: "runde_kunkels", tour: true, stich: true, name: "Kunkels – St. Luzisteig – Taminatal", desc: "Von Tamins die schmale Strasse hinauf auf den Kunkelspass und zurück, über Landquart und Maienfeld auf die St. Luzisteig nach Liechtenstein, durchs Rheintal nach Bad Ragaz und ins wilde Taminatal bis Vättis.", w: wp("Chur", "Tamins", "Kunkelspass", "Tamins", "Chur", "Landquart", "Maienfeld", "St. Luzisteig", "Balzers", "Trübbach", "Sargans", "Bad Ragaz", "Pfäfers", "Vättis", "Pfäfers", "Bad Ragaz", "Landquart", "Chur") },
 ];
 
 function waypointsAlong(coords, w) {
