@@ -1,0 +1,4 @@
+{
+  "moto": { "uri": "models/moto.glb", "scale": 1, "heading": 0, "z": 0, "credit": "" },
+  "cabrio": { "uri": "models/cabrio.glb", "scale": 1, "heading": 0, "z": 0, "credit": "" }
+}

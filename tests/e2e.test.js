@@ -22,7 +22,7 @@ function serve() {
   });
 }
 
-test("App im Browser: Übersicht, Detail, Fahrt und Tourplaner ohne Fehler", { timeout: 240000 }, async () => {
+test("App im Browser: Übersicht, Detail, Fahrt, Planen, GPX, Navigation ohne Fehler", { timeout: 240000 }, async () => {
   const { chromium } = require("playwright");
   const srv = await serve();
   const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
@@ -68,16 +68,84 @@ test("App im Browser: Übersicht, Detail, Fahrt und Tourplaner ohne Fehler", { t
     await page.keyboard.press("Escape");
     assert.equal(await page.evaluate(() => window.__pf.active), null);
 
-    // Tourplaner: zwei Pässe, Fahrzeit wird berechnet
+    // Planen: A → B, kurvig, mit Höhen; GPX-Download
     await page.click('.tab[data-tab="planner"]');
-    await page.click('#planAdd [data-add="flueela"]');
-    await page.click('#planAdd [data-add="albula"]');
-    assert.equal(await page.locator("#planList li:not(.gap)").count(), 2);
-    assert.match(await page.textContent("#planStats"), /Fahrzeit/);
-    await page.click("#planDrive");
-    await page.waitForTimeout(1500);
-    assert.equal(await page.evaluate(() => window.__pf.active.parts.length), 2);
+    await page.evaluate(() => {
+      const a = window.__pf.actions;
+      a.addPoint({ lon: 9.532, lat: 46.849, name: "Chur" });
+      a.addPoint({ lon: 9.838, lat: 46.498, name: "St. Moritz" });
+    });
+    await page.waitForFunction(() => window.__pf.planner.result && window.__pf.planner.result.heights, null, { timeout: 60000 });
+    const res = await page.evaluate(() => { const r = window.__pf.planner.result; return { km: r.m.lengthKm, maxH: r.m.maxH }; });
+    assert.ok(res.km > 70 && res.km < 110, `Länge ${res.km}`);
+    assert.ok(res.maxH > 1700 && res.maxH < 2600, `höchster Punkt ${res.maxH}`);
+    assert.match(new URL(page.url()).searchParams.get("p"), /^curvy~/);
+    const [dl] = await Promise.all([page.waitForEvent("download"), page.click('#planResult [data-act="gpx"]')]);
+    const gpx = fs.readFileSync(await dl.path(), "utf8");
+    assert.match(gpx, /<gpx version="1.1"/);
+    assert.ok((gpx.match(/<trkpt /g) || []).length > 1000);
 
+    // Speichern (Name per Dialog) und im Tab «Gespeichert» wiederfinden
+    page.once("dialog", (d) => d.accept("Meine Julier-Runde"));
+    await page.click('#planResult [data-act="save"]');
+    await page.click('.tab[data-tab="saved"]');
+    assert.match(await page.textContent("#savedList"), /Meine Julier-Runde/);
+
+    // Live-Navigation mit simuliertem GPS (Position in Tiefencastel)
+    await page.click('.tab[data-tab="planner"]');
+    await page.context().grantPermissions(["geolocation"]);
+    await page.context().setGeolocation({ longitude: 9.5735, latitude: 46.6635 });
+    await page.click('#planResult [data-act="nav"]');
+    await page.waitForFunction(() => window.__pf.active && window.__pf.active.gpsS > 20000, null, { timeout: 20000 });
+    assert.equal(await page.evaluate(() => window.__pf.drive), "nav");
+    await page.keyboard.press("Escape");
+
+    // Rundtour ab Davos
+    await page.evaluate(() => { const a = window.__pf.actions; a.clear(); a.setMode("round"); a.addPoint({ lon: 9.836, lat: 46.797, name: "Davos" }); });
+    await page.waitForFunction(() => window.__pf.planner.result && window.__pf.planner.variants.length > 1, null, { timeout: 60000 });
+    const round = await page.evaluate(() => window.__pf.planner.result.m.lengthKm);
+    assert.ok(round > 100 && round < 200, `Rundtour ${round} km`);
+    await page.click('#planResult [data-act="variant"]');
+    assert.equal(await page.evaluate(() => window.__pf.planner.variantIdx), 1);
+
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+    srv.close();
+  }
+});
+
+test("Handy-Layout: Bottom-Sheet und Tab-Leiste bedienbar", { timeout: 180000 }, async () => {
+  const { chromium, devices } = require("playwright");
+  const srv = await serve();
+  const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
+  const errors = [];
+  try {
+    const ctx = await browser.newContext({ ...devices["iPhone 13"] });
+    const page = await ctx.newPage();
+    page.on("pageerror", (e) => errors.push(e.message));
+    if (process.env.CESIUM_DIR) {
+      await page.route(/cdn\.jsdelivr\.net\/npm\/cesium@[^/]+\/Build\/Cesium\/(.*)/, (route) => {
+        const rel = route.request().url().replace(/.*\/Build\/Cesium\//, "").split("?")[0];
+        const f = path.join(process.env.CESIUM_DIR, rel);
+        return fs.existsSync(f) ? route.fulfill({ path: f }) : route.fulfill({ status: 404 });
+      });
+    }
+    await page.goto(`http://localhost:${srv.address().port}/`);
+    await page.waitForFunction(() => window.__pf && document.querySelectorAll(".card").length > 0, null, { timeout: 120000 });
+    // Sheet startet klein, Griff vergrössert
+    assert.ok(await page.evaluate(() => document.body.classList.contains("sheet-peek")));
+    const tabbar = await page.locator(".tabbar").boundingBox();
+    const vp = page.viewportSize();
+    assert.ok(tabbar.y + tabbar.height <= vp.height + 1 && tabbar.y > vp.height * 0.5, "Tab-Leiste nicht unten sichtbar");
+    await page.click("#grabber");
+    assert.ok(!(await page.evaluate(() => document.body.classList.contains("sheet-peek"))));
+    await page.click('.tab[data-tab="planner"]');
+    assert.ok(await page.isVisible("#planMode"));
+    // Tippen auf die Karte setzt den Start
+    await page.click("#grabber"); await page.click("#grabber"); // → klein
+    await page.mouse.click(vp.width / 2, vp.height * 0.5);
+    await page.waitForFunction(() => window.__pf.planner.points.length === 1, null, { timeout: 30000 });
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

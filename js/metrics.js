@@ -134,10 +134,11 @@
     // --- Höhen
     const hRaw = Float64Array.from(coords, (c) => c[2] || 0);
     const h = medianFilter(hRaw, 4);
-    let up = 0, down = 0;
+    // Höhenmeter mit Hysterese (3 m): Rauschen des Geländemodells wird nicht mitgezählt
+    let up = 0, down = 0, ref = h[0];
     for (let k = 1; k < n; k++) {
-      const d = h[k] - h[k - 1];
-      if (d > 0) up += d; else down -= d;
+      const d = h[k] - ref;
+      if (d > 3) { up += d; ref = h[k]; } else if (d < -3) { down -= d; ref = h[k]; }
     }
     // max. Steigung über 200 m (geglättet; Brücken & Tunnel des Geländemodells werden so gedämpft)
     let maxGrade = 0;
@@ -213,6 +214,8 @@
       const k = Math.abs(m.curv[i]);
       const r = k > 1e-6 ? 1 / k : 1e6;
       v[i] = Math.max(o.vMin, Math.min(o.cruise, Math.sqrt(o.aLat * r)));
+      // gesetzliche Höchstgeschwindigkeit (km/h) – wird nie überschritten
+      if (o.limit) v[i] = Math.min(v[i], o.limit[i] / 3.6);
     }
     const s = m.s;
     for (let i = n - 2; i >= 0; i--) v[i] = Math.min(v[i], Math.sqrt(v[i + 1] ** 2 + 2 * o.brake * (s[i + 1] - s[i])));

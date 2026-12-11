@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Passfahrt – Motorradmekka Graubünden in 3D</title>
-  <meta name="description" content="Die schönsten Pässe und Rundtouren rund um Graubünden in 3D abfahren – mit Kehren-Zähler, Kurvenwarnung, Pass-Infos und Tourplaner.">
+  <meta name="description" content="Kurvige Motorradrouten in Graubünden planen und in 3D abfahren – Pässe, Rundtouren, Kurvig-Routing, GPX und Live-Navigation.">
   <meta name="author" content="Alessandro Cortese">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><path d='M4 54 L24 18 L34 34 L42 24 L60 54 Z' fill='%23ff6b1a'/><path d='M24 18 L29 27 L24 24 L19 27 Z' fill='white'/></svg>">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/cesium@1.148.1/Build/Cesium/Widgets/widgets.css">
@@ -24,13 +24,11 @@
       <button id="sideToggle" class="icon-btn" title="Seitenleiste ein-/ausblenden" aria-label="Seitenleiste ein-/ausblenden">☰</button>
     </header>
 
-    <nav class="tabs" role="tablist">
-      <button class="tab active" data-tab="list" role="tab">Pässe &amp; Touren</button>
-      <button class="tab" data-tab="planner" role="tab">Tourplaner</button>
-    </nav>
+    <div class="grabber" id="grabber" title="Ziehen oder tippen zum Vergrössern"><span></span></div>
 
-    <!-- Liste -->
+    <!-- Entdecken -->
     <section id="tab-list" class="tab-body">
+      <h2 class="large-title">Entdecken</h2>
       <div class="filters">
         <div class="chips" id="badgeFilter">
           <button class="chip active" data-badge="">Alle</button>
@@ -55,27 +53,45 @@
     <!-- Detail -->
     <section id="tab-detail" class="tab-body hidden"></section>
 
-    <!-- Tourplaner -->
+    <!-- Planen -->
     <section id="tab-planner" class="tab-body hidden">
-      <p class="hint">Stelle deine eigene Tagestour zusammen: Pässe hinzufügen, Reihenfolge und Richtung anpassen – Fahrzeit und Kehren werden laufend berechnet.</p>
-      <div class="plan-opts">
-        <label>Fahrzeug
-          <select id="planVehicle"><option value="moto">🏍 Töff</option><option value="cabrio">🚗 Cabrio</option></select>
-        </label>
-        <label>Pausen
-          <select id="planPause"><option value="0">keine</option><option value="10" selected>10 Min. pro Pass</option><option value="20">20 Min. pro Pass</option></select>
-        </label>
+      <h2 class="large-title">Planen</h2>
+      <div class="seg big" id="planMode">
+        <button data-mode="ab" class="active">A → B</button>
+        <button data-mode="round">Rundtour</button>
       </div>
-      <ol id="planList" class="plan-list"></ol>
-      <div id="planStats" class="plan-stats"></div>
-      <div class="plan-actions">
-        <button id="planDrive" class="btn primary" disabled>▶ Tour in 3D abfahren</button>
-        <button id="planShare" class="btn" disabled>🔗 Link kopieren</button>
-        <button id="planClear" class="btn ghost" disabled>Leeren</button>
+      <div id="planPoints" class="points"></div>
+      <div class="row-actions" id="abActions">
+        <button class="btn small" id="addVia">＋ Zwischenziel</button>
+        <button class="btn small" id="addPass">⛰ Über einen Pass</button>
       </div>
-      <h3 class="sub-h">Pässe hinzufügen</h3>
-      <div id="planAdd" class="plan-add"></div>
+      <div id="passPicker" class="pass-picker hidden"></div>
+      <div id="roundOpts" class="round-opts hidden">
+        <div class="seg" id="roundUnit"><button data-unit="km" class="active">Distanz</button><button data-unit="h">Fahrzeit</button></div>
+        <label class="range"><input type="range" id="roundVal" min="40" max="400" step="10" value="150"><b id="roundLbl">150 km</b></label>
+        <label class="toggle-row"><input type="checkbox" id="passCollect"><span>⛰ Pässe sammeln</span><small>möglichst viele Passhöhen in der verfügbaren Zeit – auch Klausen, Susten, Nufenen, Lukmanier …</small></label>
+      </div>
+      <h3 class="sub-h">Fahrstil</h3>
+      <div class="seg big" id="profSeg">
+        <button data-prof="fast">Schnellste</button>
+        <button data-prof="curvy" class="active">Kurvig</button>
+        <button data-prof="extra">Extra kurvig</button>
+      </div>
+      <p class="hint" id="planHint">Tippe auf die Karte oder suche einen Ort, um den Start zu setzen.</p>
+      <div id="planResult"></div>
     </section>
+
+    <!-- Gespeichert -->
+    <section id="tab-saved" class="tab-body hidden">
+      <h2 class="large-title">Gespeichert</h2>
+      <div id="savedList" class="cards"></div>
+    </section>
+
+    <nav class="tabbar" role="tablist">
+      <button class="tab active" data-tab="list" role="tab"><span class="ti">🧭</span><span>Entdecken</span></button>
+      <button class="tab" data-tab="planner" role="tab"><span class="ti">🗺</span><span>Planen</span></button>
+      <button class="tab" data-tab="saved" role="tab"><span class="ti">⭐</span><span>Gespeichert</span></button>
+    </nav>
 
     <footer class="side-foot">
       <span>Urheber: Alessandro Cortese</span>
@@ -110,17 +126,20 @@
   <div id="toast" class="toast hidden"></div>
 
   <!-- HUD -->
+  <div id="townSign" class="town-sign"></div>
   <div id="hud" class="hud hidden">
     <div class="hud-left">
       <button id="playBtn" class="play" title="Start/Pause (Leertaste)">▶</button>
       <div class="speed"><b id="spd">0</b><small>km/h</small></div>
+      <div id="limSign" class="limit-sign" title="Erlaubte Höchstgeschwindigkeit">80</div>
       <div class="hud-ctl">
         <div class="seg mini" id="driveSeg">
           <button data-drive="auto" class="active" title="Automatisch mit angepasstem Tempo">Auto</button>
           <button data-drive="self" title="Selbst fahren: ↑ Gas, ↓ Bremse">Selbst</button>
+          <button data-drive="nav" title="Live-Navigation mit GPS">GPS</button>
         </div>
         <select id="tlSel" title="Zeitraffer">
-          <option value="1">1×</option><option value="2">2×</option><option value="5" selected>5×</option><option value="10">10×</option><option value="30">30×</option>
+          <option value="1">1×</option><option value="2" selected>2×</option><option value="5">5×</option><option value="10">10×</option><option value="30">30×</option>
         </select>
       </div>
     </div>
@@ -142,6 +161,9 @@
   <script src="https://cdn.jsdelivr.net/npm/cesium@1.148.1/Build/Cesium/Cesium.js"></script>
   <script src="js/metrics.js"></script>
   <script src="js/passinfo.js"></script>
+  <script src="js/partners.js"></script>
+  <script src="js/zones.js"></script>
+  <script src="js/router.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

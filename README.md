@@ -1,6 +1,6 @@
 # Passfahrt – Motorradmekka Graubünden in 3D
 
-Die schönsten Pässe und Rundtouren rund um Graubünden in 3D abfahren – für Töfffahrer, Cabriofahrer und Landschaftsgeniesser.
+Kurvige Routen in Graubünden planen und in 3D abfahren – für Töfffahrer, Cabriofahrer und Landschaftsgeniesser.
 
 **Urheber: Alessandro Cortese**
 
@@ -14,8 +14,16 @@ Live: https://acortese-wq.github.io/Exchange/
 - **Selbst fahren** (↑/W Gas, ↓/S Bremse) mit Kurvenwarnung und Bewertung am Ziel
 - **Kehren-Zähler & Kurvenwarnung** («Kehre 5/18 rechts in 120 m – empfohlen 25 km/h»)
 - **Pass-Steckbriefe**: Passhöhe, typische Wintersperre, Hinweise
-- **Tourplaner**: Pässe kombinieren, Richtung umkehren, Fahrzeit inkl. Pausen, als Link teilen und in 3D abfahren
-- Links: `?strecke=albula`, `?tour=flueela,albula-r`
+- **Routenplaner auf allen Strassen Graubündens** (+ Pässe der Nachbarkantone und Liechtenstein):
+  Start/Ziel per Kartenklick, Ortssuche oder GPS, Zwischenziele, «Über einen Pass» – Verbindungsstrecken werden berechnet
+- **Fahrstile** Schnellste · Kurvig · Extra kurvig (meidet Autobahnen, bevorzugt kurvige Strassen)
+- **Rundtour-Generator** nach Distanz oder Fahrzeit, mehrere Varianten
+- **GPX-Export** (Track + Route) für Garmin, TomTom, Kurviger, Calimoto u. a.
+- **Live-Navigation** mit GPS: Kurven- und Kehrenwarnung, Sprachansage, Vibration, Neuberechnung abseits der Route
+- **Gespeichert**: eigene Touren im Browser, teilbar per Link
+- Bedienung nach iOS-Muster: Tab-Leiste (Entdecken · Planen · Gespeichert), grosse Titel, Bottom-Sheet auf dem Handy
+- Ruckelfreie 3D-Fahrt: geglättete Fahrlinie (Catmull-Rom-Spline), gedämpfte Kamera und Schräglage
+- Links: `?strecke=albula`, `?p=curvy~9.53212,46.84901~9.83800,46.49800`
 
 ## Strecken
 Graubünden: Julier, Albula, Flüela, Bernina, Maloja, Oberalp, Lukmanier, San Bernardino, Splügen, Ofen, Umbrail, Lenzerheide ·
@@ -25,6 +33,7 @@ Rundtouren: Albula–Flüela, Grimsel–Furka–Susten
 ## Daten
 - Strassengeometrie: swissTLM3D, Höhen: swissALTI3D (Profil-Dienst), 3D-Gelände, SWISSIMAGE, swissBUILDINGS3D – © swisstopo
 - Satellitenbild ausserhalb der Schweiz: Sentinel-2 cloudless by EOX (Contains modified Copernicus Sentinel data)
+- `tools/build_network.py` erzeugt `data/network.json` (Routing-Graph aller asphaltierten, öffentlichen Strassen; benötigt `pip install shapely`)
 - `tools/build_routes.py` erzeugt `data/routes.json` (Routing über das swissTLM3D-Netz, Tunnel/Brücken werden geglättet).
   Neu bauen: `python3 tools/build_routes.py` (alle) oder `python3 tools/build_routes.py julier albula`
 
@@ -36,3 +45,11 @@ npm run test:unit   # ohne Browser
 Der Browser-Test braucht Playwright/Chromium; ohne Zugriff auf das CDN `CESIUM_DIR` auf einen lokalen Cesium-Build setzen.
 
 Messwerte sind aus Geodaten berechnet, Sperrzeiten sind Erfahrungswerte – vor der Fahrt aktuelle Passzustände prüfen.
+
+## Neu: Tempolimits, Pässe sammeln, Kamera, Partner
+
+- **Tempolimits**: innerorts 50, ausserorts 80 km/h (Bauzonen ARE → `data/zones.json`, `js/zones.js`). Fahrzeiten, Auto-Fahrt und Selbst-fahren-Limiter halten das Limit immer ein; Tempo-Schild und Ortstafel im HUD, Warnung im GPS-Modus.
+- **Pässe sammeln**: Rundtour-Option, die in der verfügbaren Zeit möglichst viele Passhöhen verbindet (auch Klausen, Susten, Nufenen, Lukmanier, Oberalp).
+- **Kamera-Rig** nach dem Prinzip von railjourneys.app: Zielpunkt + Kugelkoordinaten werden exponentiell geglättet (statt Augenposition), max. 40°/s Schwenk, mind. 6 m über Gelände.
+- **Realistische Fahrzeuge**: `models/moto.glb` und `models/cabrio.glb` (CC0/CC BY) ablegen – siehe `models/README.md`.
+- **Partnerlinks** (Booking.com, GetYourGuide, Vermietung, Ausrüstung, bezahlte Bikerhotel-Einträge): IDs in `js/partners.js` eintragen.
