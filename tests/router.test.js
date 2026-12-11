@@ -121,3 +121,62 @@ test("Pässe verbinden: beste Reihenfolge und Rundtour ohne doppelte Strassen", 
   assert.ok(r && r.lengthKm > 150 && r.lengthKm < 330, `${r && r.lengthKm} km`);
   assert.ok(P.repeatShare(r.coords) < 0.25, `Wiederholung ${P.repeatShare(r.coords)}`);
 });
+
+test("Ohne Grenzübertritt: Maloja → Splügen bleibt in der Schweiz, Rundtour ab Scuol ebenso", () => {
+  const n2 = new P.Network(require("../data/network.json"));
+  n2.setBorder(require("../data/border.json").rings);
+  assert.ok(n2.inCH(...CHUR) && !n2.inCH(9.4, 46.32), "Chur in CH, Chiavenna nicht");
+  const outside = (r) => P.resample(r.coords, 200).filter((p) => !n2.inCH(p[0], p[1])).length;
+  const MALOJA = [9.695, 46.401], SPLUEGEN = [9.33, 46.506];
+  const free = n2.route([MALOJA, SPLUEGEN], "curvy");
+  const ch = n2.route([MALOJA, SPLUEGEN], "curvy", { onlyCH: true });
+  assert.ok(outside(free) > 5, "ohne Option über Italien");
+  assert.equal(outside(ch), 0, "mit Option nur Schweiz");
+  assert.ok(ch.lengthKm > free.lengthKm, `${ch.lengthKm} km > ${free.lengthKm} km`);
+  const rt = n2.roundTrip(...SCUOL, 150, "curvy", { onlyCH: true, seed: 5 });
+  assert.ok(rt.length, "Rundtour gefunden");
+  assert.ok(outside(rt[0]) <= 1, `Ausland-Punkte: ${outside(rt[0])}`);
+});
+
+test("Richtung vorgeben: Rundtour ab Chur Richtung Süden liegt südlich", () => {
+  for (const [deg, sign] of [[180, -1], [0, 1]]) {
+    const v = net.roundTrip(...CHUR, 120, "curvy", { bearing: (deg * Math.PI) / 180, seed: 3, variants: 4 });
+    assert.ok(v.length);
+    const c = P.resample(v[0].coords, 500);
+    const meanLat = c.reduce((a, p) => a + p[1], 0) / c.length;
+    assert.ok(sign * (meanLat - CHUR[1]) > 0.05, `${deg}°: mittlere Breite ${meanLat.toFixed(3)}`);
+  }
+});
+
+test("Alle Strecken verbunden: Netz ist eine einzige Komponente, jede Strecke/Tour und jeder Pass von Chur erreichbar", () => {
+  // Zusammenhang (Union-Find über alle Kanten)
+  const par = new Int32Array(net.nodeCount).map((_, i) => i);
+  const find = (a) => { while (par[a] !== a) a = par[a] = par[par[a]]; return a; };
+  for (let e = 0; e < net.edgeCount; e++) par[find(net.ea[e])] = find(net.eb[e]);
+  const roots = new Set();
+  for (let i = 0; i < net.nodeCount; i++) roots.add(find(i));
+  assert.equal(roots.size, 1, `${roots.size} Teilnetze`);
+  // Naturbelag nur als kurze Verbindungsstücke
+  let gravel = 0;
+  for (let e = 0; e < net.edgeCount; e++) if (net.egravel[e]) { gravel += net.elen[e]; assert.ok(net.elen[e] <= 800); }
+  assert.ok(gravel / 1000 < 150, `${(gravel / 1000).toFixed(0)} km Naturbelag`);
+  // jede Strecke (Start, Passhöhe, Ende) und jede Tour liegt am Netz und ist ab Chur erreichbar
+  const routes = require("../data/routes.json").routes;
+  const tours = require("../data/tours.json").routes || [];
+  for (const r of routes) {
+    for (const i of [0, Math.floor(r.coords.length / 2), r.coords.length - 1]) {
+      const p = r.coords[i];
+      const s = net.snap(p[0], p[1]);
+      assert.ok(s && s.d < 300, `${r.id} Punkt ${i}: ${s && s.d.toFixed(0)} m neben dem Netz`);
+    }
+    const res = net.route([CHUR, [r.coords[0][0], r.coords[0][1]]], "fast");
+    assert.ok(res, `${r.id} nicht erreichbar`);
+  }
+  assert.ok(routes.length >= 20 && tours.length >= 20 || routes.length >= 20);
+  // abgelegene Talenden (früher abgeschnitten): hinteres Safiental, Göschenen
+  for (const p of [[9.2785, 46.6395], [8.5875, 46.667]]) {
+    const s = net.snap(p[0], p[1]);
+    assert.ok(s.d < 150, `Punkt ${p} ${s.d.toFixed(0)} m vom Netz`);
+    assert.ok(net.route([CHUR, p], "curvy"));
+  }
+});

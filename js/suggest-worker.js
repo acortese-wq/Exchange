@@ -6,7 +6,10 @@ importScripts("router.js", "metrics.js", "zones.js");
 
 let net = null, zones = null;
 const ready = Promise.all([
-  fetch("../data/network.json").then((r) => r.json()).then((d) => (net = new PFRouter.Network(d))),
+  Promise.all([
+    fetch("../data/network.json").then((r) => r.json()),
+    fetch("../data/border.json").then((r) => r.json()).catch(() => null),
+  ]).then(([d, b]) => { net = new PFRouter.Network(d); if (b) net.setBorder(b.rings); }),
   fetch("../data/zones.json").then((r) => r.json()).then((d) => (zones = new PFZones.Zones(d))).catch(() => null),
 ]);
 
@@ -20,7 +23,8 @@ function estimate(coords, veh) {
 
 let latest = 0;
 self.onmessage = async (e) => {
-  const { id, start, profile, items, summits, veh } = e.data;
+  const { id, start, profile, items, summits, ends, veh, dir, onlyCH } = e.data;
+  const bearing = dir == null ? null : (dir * Math.PI) / 180;
   latest = Math.max(latest, id);
   await ready;
   for (const it of items) {
@@ -28,16 +32,31 @@ self.onmessage = async (e) => {
     if (id !== latest) return; // Start wurde geändert → alten Auftrag abbrechen
     let out = { id, key: it.key, state: "none" };
     try {
-      const gen = (km) => (it.passes
-        ? net.passTour(start.lon, start.lat, km, profile, summits, { maxEval: 18 })
-        : net.roundTrip(start.lon, start.lat, km, profile, { seed: Math.round(start.lon * 1e4 + start.lat * 1e3) + it.h * 7 }));
-      let km = it.h * 48;
-      let v = gen(km);
-      if (v.length) { km *= (it.h * 3600) / estimate(v[0].coords, veh).time; v = gen(km); }
-      if (v.length) {
-        const est = estimate(v[0].coords, veh);
-        out = { id, key: it.key, state: "ok", variants: v, km: v[0].lengthKm, time: est.time, curves: est.curves };
+      const gen = (km) => {
+        let v = [];
+        if (it.stich) v = net.passTour(start.lon, start.lat, km, profile, ends || [], { maxEval: 18, repeatW: 250, bearing, onlyCH });
+        else if (it.passes) v = net.passTour(start.lon, start.lat, km, profile, summits, { maxEval: 18, bearing, onlyCH });
+        if (v.length) return v;
+        return net.roundTrip(start.lon, start.lat, km, profile, { seed: Math.round(start.lon * 1e4 + start.lat * 1e3 + it.h * 7), bearing, onlyCH });
+      };
+      // Länge so lange nachjustieren, bis die Fahrzeit (inkl. 50 innerorts) auf ±12 % passt
+      const T = it.h * 3600;
+      let km = it.h * 48, best = null;
+      for (let k = 0; k < 4; k++) {
+        const v = gen(km);
+        if (!v.length) break;
+        // unter den guten Varianten die zeitlich passendste nach vorne
+        const ev = v.slice(0, 4).map((r) => ({ r, e: estimate(r.coords, veh) }));
+        ev.sort((x, y) => Math.abs(x.e.time - T) - Math.abs(y.e.time - T));
+        const top = ev[0];
+        const cand = { v: [top.r].concat(v.filter((r) => r !== top.r)), e: top.e };
+        if (!best || Math.abs(cand.e.time - T) < Math.abs(best.e.time - T)) best = cand;
+        const ratio = T / top.e.time;
+        if (Math.abs(1 - ratio) < 0.12) break;
+        km *= Math.max(0.6, Math.min(1.6, ratio));
       }
+      if (best) best.v = PFRouter.pickDistinct(best.v, 3); // drei verschiedene Strecken zur Auswahl
+      if (best) out = { id, key: it.key, state: "ok", variants: best.v, km: best.v[0].lengthKm, time: best.e.time, curves: best.e.curves };
     } catch (err) { out.error = String(err); }
     self.postMessage(out);
   }

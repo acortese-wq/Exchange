@@ -107,7 +107,9 @@ test("App im Browser: Übersicht, Detail, Fahrt, Planen, GPX, Navigation ohne Fe
     await page.waitForFunction(() => window.__pf.planner.result && window.__pf.planner.variants.length > 1, null, { timeout: 60000 });
     const round = await page.evaluate(() => window.__pf.planner.result.m.lengthKm);
     assert.ok(round > 100 && round < 200, `Rundtour ${round} km`);
-    await page.click('#planResult [data-act="variant"]');
+    // drei deutlich verschiedene Strecken zur Auswahl (A/B/C)
+    assert.equal(await page.locator("#planResult [data-var]").count(), 3);
+    await page.click('#planResult [data-var="1"]');
     assert.equal(await page.evaluate(() => window.__pf.planner.variantIdx), 1);
 
     // Start gesetzt → Vorschläge (1½ h, Halbtag, Tagestour, Pässe-Jagd) und Klassiker in der Nähe
@@ -168,6 +170,73 @@ test("Handy-Layout: Bottom-Sheet und Tab-Leiste bedienbar, Pässe verbinden", { 
     assert.strictEqual(res.chips, 2);
     assert.match(res.name, /Malojapass · Splügenpass|Splügenpass · Malojapass/);
     assert.ok(res.km > 120 && res.km < 260, `${res.km} km`);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+    srv.close();
+  }
+});
+
+test("Standort freigegeben: Runden in «Entdecken», Pause, Richtung, ohne Grenzübertritt, eigene Dauer", { timeout: 420000 }, async () => {
+  const { chromium, devices } = require("playwright");
+  const srv = await serve();
+  const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
+  const errors = [];
+  try {
+    const ctx = await browser.newContext({ ...devices["iPhone 13"], permissions: ["geolocation"], geolocation: { longitude: 9.532, latitude: 46.849 } });
+    const page = await ctx.newPage();
+    page.on("pageerror", (e) => errors.push(e.message));
+    if (process.env.CESIUM_DIR) {
+      await page.route(/cdn\.jsdelivr\.net\/npm\/cesium@[^/]+\/Build\/Cesium\/(.*)/, (route) => {
+        const rel = route.request().url().replace(/.*\/Build\/Cesium\//, "").split("?")[0];
+        const f = path.join(process.env.CESIUM_DIR, rel);
+        return fs.existsSync(f) ? route.fulfill({ path: f }) : route.fulfill({ status: 404 });
+      });
+    }
+    await page.goto(`http://localhost:${srv.address().port}/`);
+    // ohne Klick: Runden ab dem Standort erscheinen direkt in «Entdecken»
+    await page.waitForFunction(() => document.querySelectorAll('#nearSuggest [data-near]:not([disabled])').length >= 3, null, { timeout: 150000 });
+    assert.match(await page.textContent("#nearSuggest"), /Runden ab deinem Standort \(Chur\)/);
+    await page.click("#grabber");
+    await page.click('#nearSuggest [data-near="halb"]');
+    assert.ok(await page.isVisible("#tab-planner"));
+    assert.equal(await page.evaluate(() => window.__pf.planner.val), 3);
+
+    // Pausenstopp: Restaurant/Hospiz etwa zur Halbzeit, Fahrzeit + Pause ≈ 3 h
+    await page.evaluate(() => document.getElementById("pauseOn").click());
+    await page.waitForFunction(() => { const r = window.__pf.planner.result; return r && r.pause && r.heights; }, null, { timeout: 90000 });
+    const pz = await page.evaluate(() => { const r = window.__pf.planner.result; return { name: r.pause.name, frac: r.pause.frac, t: r.time.moto, min: r.pause.min, box: !!document.querySelector("#planResult .pause-box") }; });
+    assert.ok(pz.box && pz.name, "Pausenort angezeigt");
+    assert.ok(pz.frac > 0.25 && pz.frac < 0.8, `Pause bei ${pz.frac}`);
+    assert.equal(pz.min, 30);
+    assert.ok(pz.t + pz.min * 60 > 2.2 * 3600 && pz.t + pz.min * 60 < 3.8 * 3600, `Gesamtzeit ${((pz.t + pz.min * 60) / 3600).toFixed(1)} h`);
+
+    // Richtung Süden + ohne Grenzübertritt
+    await page.evaluate(() => { window.__old = window.__pf.planner.result; document.querySelector('#dirSeg [data-dir="180"]').click(); document.getElementById("onlyCH").click(); });
+    await page.waitForFunction(() => { const p = window.__pf.planner; return p.result && p.result !== window.__old && p.dir === 180 && p.onlyCH && p.result.heights && window.__pf.net; }, null, { timeout: 90000 });
+    const dirRes = await page.evaluate(() => {
+      const r = window.__pf.planner.result, net = window.__pf.net;
+      const c = r.coords.filter((_, i) => i % 40 === 0);
+      return { lat: c.reduce((a, p) => a + p[1], 0) / c.length, out: c.filter((p) => !net.inCH(p[0], p[1])).length };
+    });
+    assert.ok(dirRes.lat < 46.849, `mittlere Breite ${dirRes.lat}`);
+    assert.ok(dirRes.out <= 1, `${dirRes.out} Punkte im Ausland`);
+
+    // Kurvige Stichstrassen (Sackgassen hoch und runter): Kurventour mit Arosa/Safiental … und 3 Varianten
+    await page.evaluate(() => { window.__old = window.__pf.planner.result; document.querySelector('#dirSeg [data-dir=""]').click(); document.getElementById("onlyCH").click(); document.getElementById("pauseOn").click(); document.getElementById("stichOn").click(); });
+    await page.waitForFunction(() => { const p = window.__pf.planner; return p.result && p.result !== window.__old && p.stich && p.variants.length === 3; }, null, { timeout: 120000 });
+    const st = await page.evaluate(() => { const p = window.__pf.planner; return { name: p.result.name, ids: p.variants.map((v) => (v.passes || []).join("+")), cpk: p.variants.map((v) => v.curvPerKm) }; });
+    assert.match(st.name, /^Kurventour ab /);
+    assert.equal(new Set(st.ids).size, 3, `Varianten: ${st.ids}`);
+    assert.ok(Math.min(...st.cpk) > 250, `Kurvigkeit ${st.cpk}`);
+
+    // Eigene Dauer: 2 h → 2 h 30
+    await page.evaluate(() => { const b = document.querySelector('#roundSuggest [data-step="0.25"]'); b.click(); document.querySelector('#roundSuggest [data-step="0.25"]').click(); });
+    assert.equal(await page.evaluate(() => window.__pf.planner.sugH), 2.5);
+    await page.waitForFunction(() => { const b = document.querySelector('#roundSuggest [data-sug="eigen"]'); return b && !b.disabled; }, null, { timeout: 120000 });
+    assert.match(await page.textContent('#roundSuggest [data-sug="eigen"]'), /2 h 30/);
+    await page.click('#roundSuggest [data-sug="eigen"]');
+    assert.equal(await page.evaluate(() => window.__pf.planner.val), 2.5);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

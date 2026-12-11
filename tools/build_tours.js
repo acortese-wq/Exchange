@@ -51,6 +51,48 @@ const W = {
   Lenzerheide: [9.5578, 46.7275], Filisur: [9.6858, 46.6728], "Bergün": [9.7469, 46.6297], Albulapass: [9.8394, 46.5833],
   "La Punt": [9.9294, 46.5822], Wiesen: [9.7139, 46.7036], Davos: [9.8361, 46.8022], Klosters: [9.8806, 46.8697],
   "Küblis": [9.7781, 46.9147], Landquart: [9.5583, 46.9667], Vaduz: [9.5209, 47.141],
+  "Arosa": [9.67769, 46.77923],
+  "Safien Platz": [9.31614, 46.68041],
+  "Tenna": [9.33956, 46.74749],
+  "Vals": [9.17972, 46.61607],
+  "Vrin": [9.09888, 46.65486],
+  "Obersaxen": [9.09947, 46.7469],
+  "Juf": [9.57952, 46.44497],
+  "Wergenstein": [9.40613, 46.62822],
+  "Mutten": [9.50354, 46.67995],
+  "Feldis": [9.45233, 46.78966],
+  "Tschiertschen": [9.6065, 46.81763],
+  "Sertig": [9.84588, 46.72999],
+  "St. Antönien": [9.81301, 46.96996],
+  "Schuders": [9.73688, 46.99122],
+  "Samnaun": [10.3603, 46.94416],
+  "Ftan": [10.24697, 46.79503],
+  "Lü": [10.36928, 46.62277],
+  "Soglio": [9.53813, 46.34218],
+  "Langwies": [9.708, 46.818],
+  "Versam": [9.333, 46.792],
+  "Bonaduz": [9.398, 46.811],
+  "Ilanz": [9.2045, 46.774],
+  "Andeer": [9.426, 46.603],
+  "Schiers": [9.684, 46.97],
+  "Ardez": [10.201, 46.774],
+  "Rothenbrunnen": [9.425, 46.769],
+  "Flond": [9.164, 46.766],
+  "Vella": [9.17, 46.716],
+  "Fuldera": [10.367, 46.607],
+  "Valchava": [10.408, 46.6],
+  "Promontogno": [9.555, 46.341],
+  "Vicosoprano": [9.629, 46.353],
+  "Alvaneu": [9.646, 46.678],
+  "Savognin": [9.598, 46.597],
+  "Sur": [9.63, 46.52],
+  "Lantsch": [9.565, 46.677],
+  "Praden": [9.588, 46.825],
+  "Passugg": [9.553, 46.834],
+  "Valbella": [9.554, 46.746],
+  "Laax": [9.255, 46.807],
+  "Trin": [9.36, 46.829],
+  "Domat/Ems": [9.452, 46.834],
 };
 const wp = (...names) => names.map((n) => { if (!W[n]) throw new Error("Wegpunkt fehlt: " + n); return { name: n, lon: W[n][0], lat: W[n][1] }; });
 
@@ -84,6 +126,16 @@ const TOURS = [
   { id: "runde_albula_julier", tour: true, name: "Albula–Julier-Runde ab Chur", desc: "Über die Lenzerheide ins Albulatal, den schmalen Albulapass ins Engadin und über den Julier zurück – mit Abstecher über Thusis.", w: wp("Chur", "Lenzerheide", "Tiefencastel", "Filisur", "Bergün", "Albulapass", "La Punt", "St. Moritz", "Silvaplana", "Julierpass", "Bivio", "Tiefencastel", "Thusis", "Chur") },
   { id: "runde_veltlin", tour: true, name: "Bernina–Veltlin–Maloja-Runde", desc: "Über den Bernina ins Puschlav, durchs Veltlin an den Comersee, via Chiavenna und Bergell die Maloja-Kehren hinauf zurück ins Engadin.", w: wp("St. Moritz", "Berninapass", "Poschiavo", "Tirano", "Sondrio", "Morbegno", "Chiavenna", "Castasegna", "Malojapass", "Silvaplana", "St. Moritz") },
   { id: "runde_landwasser", tour: true, name: "Landwasser–Prättigau-Runde", desc: "Gemütliche Halbtagesrunde: Lenzerheide, durch die Zügenschlucht nach Davos, Wolfgang und das Prättigau hinunter.", w: wp("Chur", "Lenzerheide", "Tiefencastel", "Wiesen", "Davos", "Klosters", "Küblis", "Landquart", "Chur") },
+  // ---- Bündner Kurvenrunden (auch mit Stichstrassen: hoch und wieder runter)
+  { id: "runde_davos_thusis", tour: true, name: "Chur – Davos – Tiefencastel – Thusis", desc: "Die grosse Bündner Runde: durchs Prättigau nach Klosters und Davos, die Zügenschlucht hinunter nach Tiefencastel, durch die Schinschlucht nach Thusis und das Domleschg zurück nach Chur.", w: wp("Chur", "Landquart", "Schiers", "Küblis", "Klosters", "Davos", "Wiesen", "Alvaneu", "Tiefencastel", "Thusis", "Rothenbrunnen", "Domat/Ems", "Chur") },
+  { id: "runde_arosa", tour: true, stich: true, name: "Arosa – Lenzerheide: 365 Kurven", desc: "Die legendäre Arosastrasse mit ihren 365 Kurven hinauf und wieder hinunter ins Schanfigg, danach über Passugg und Praden nach Tschiertschen, zurück und über die Lenzerheide ins Albulatal und durchs Domleschg.", w: wp("Chur", "Langwies", "Arosa", "Langwies", "Chur", "Passugg", "Praden", "Tschiertschen", "Praden", "Passugg", "Valbella", "Lenzerheide", "Lantsch", "Tiefencastel", "Thusis", "Rothenbrunnen", "Chur") },
+  { id: "runde_safiental", tour: true, stich: true, name: "Safiental – Rheinschlucht – Flims", desc: "Durch die Rheinschlucht nach Versam, das schmale, wilde Safiental hinauf bis Safien Platz und mit Abstecher nach Tenna wieder hinaus, über Ilanz, Laax und Flims zurück.", w: wp("Chur", "Bonaduz", "Versam", "Tenna", "Safien Platz", "Versam", "Ilanz", "Laax", "Flims", "Trin", "Chur") },
+  { id: "runde_surselva", tour: true, stich: true, name: "Vals – Lumnezia – Obersaxen", desc: "Kurvenjagd in der Surselva: die Schluchtstrasse nach Vals, über Vella ins hinterste Lumnezia nach Vrin, hinauf auf die Sonnenterrasse Obersaxen und über Flims zurück.", w: wp("Ilanz", "Vals", "Vella", "Vrin", "Vella", "Ilanz", "Flond", "Obersaxen", "Flond", "Ilanz", "Laax", "Flims", "Trin", "Bonaduz", "Versam", "Ilanz") },
+  { id: "runde_avers", tour: true, stich: true, name: "Via Mala – Avers bis Juf – Schamserberg", desc: "Durch die Via Mala ins Schams, die Averser Schlucht hinauf bis Juf (2126 m, höchstes ganzjährig bewohntes Dorf Europas), zurück und über den kurvigen Schamserberg nach Wergenstein, via Mutten zurück nach Thusis.", w: wp("Thusis", "Zillis", "Andeer", "Juf", "Andeer", "Wergenstein", "Andeer", "Zillis", "Thusis", "Mutten", "Thusis") },
+  { id: "runde_praettigau", tour: true, stich: true, name: "Prättigau: Schuders – St. Antönien – Sertig", desc: "Die engen Kehren nach Schuders, das Walserdorf St. Antönien, über Klosters und Davos ins Sertigtal und über Wolfgang zurück.", w: wp("Landquart", "Schiers", "Schuders", "Schiers", "Küblis", "St. Antönien", "Küblis", "Klosters", "Davos", "Sertig", "Davos", "Klosters", "Küblis", "Landquart") },
+  { id: "runde_unterengadin", tour: true, stich: true, name: "Unterengadin – Samnaun – Ftan", desc: "Von Scuol durchs Inntal nach Martina, die Felsgalerien hinauf ins zollfreie Samnaun, zurück und über die Höhenstrasse nach Ftan und Ardez.", w: wp("Scuol", "Martina", "Samnaun", "Martina", "Scuol", "Ftan", "Ardez", "Scuol") },
+  { id: "runde_bergell_muestair", tour: true, stich: true, name: "Ofenpass – Val Müstair – Lü", desc: "Über den Ofenpass durch den Nationalpark ins Val Müstair, die Kehren hinauf nach Lü und zurück ins Engadin.", w: wp("Zernez", "Ofenpass", "Fuldera", "Lü", "Fuldera", "Valchava", "Santa Maria", "Valchava", "Fuldera", "Ofenpass", "Zernez") },
+  { id: "runde_bergell", tour: true, stich: true, name: "Maloja – Bergell – Soglio", desc: "Die Maloja-Kehren hinunter ins Bergell, die schmale Strasse hinauf nach Soglio («Schwelle zum Paradies») und wieder zurück übers Engadin.", w: wp("St. Moritz", "Silvaplana", "Malojapass", "Vicosoprano", "Promontogno", "Soglio", "Promontogno", "Vicosoprano", "Malojapass", "Silvaplana", "St. Moritz") },
 ];
 
 function waypointsAlong(coords, w) {
@@ -95,7 +147,7 @@ function waypointsAlong(coords, w) {
     for (let j = j0; j < coords.length; j++) {
       const d = P.dist(coords[j][0], coords[j][1], p.lon, p.lat);
       if (d < bd) { bd = d; best = j; }
-      if (bd < 80 && d > 2000) break; // nächstes Vorkommen gefunden, weiter weg → Schluss
+      if (bd < 30 && d > 1000) break; // nächstes Vorkommen gefunden, weiter weg → Schluss
     }
     j0 = best;
     out.push({ name: p.name, km: +(s[best] / 1000).toFixed(2), lon: coords[best][0], lat: coords[best][1], h: coords[best][2], off: Math.round(bd) });
@@ -118,6 +170,8 @@ function main() {
   const net = new P.Network(JSON.parse(fs.readFileSync(path.join(ROOT, "data", "network.json"))));
   const geo = [];
   for (const t of TOURS) {
+    // Wegpunkte auf die Strasse einrasten → liegen exakt auf der Route (wichtig bei Hin- und Rückweg)
+    t.w = t.w.map((p) => { const sn = net.snap(p.lon, p.lat, { noHighway: true }) || net.snap(p.lon, p.lat); return sn ? Object.assign({}, p, { lon: sn.lon, lat: sn.lat }) : p; });
     const r = net.route(t.w.map((p) => [p.lon, p.lat]), "curvy", { avoidRepeat: true, repeatFactor: 4 });
     if (!r) throw new Error("Keine Route: " + t.id);
     const c = P.resample(r.coords, STEP);
@@ -143,7 +197,7 @@ function main() {
     let up = 0;
     for (let j = 1; j < hs.length; j++) up += Math.max(0, hs[j] - hs[j - 1]);
     return {
-      id: t.id, name: t.name, from: t.w[0].name, to: t.w[t.w.length - 1].name, desc: t.desc, tour: !!t.tour,
+      id: t.id, name: t.name, from: t.w[0].name, to: t.w[t.w.length - 1].name, desc: t.desc, tour: !!t.tour, stich: !!t.stich,
       lengthKm: +(m.lengthKm).toFixed(2), maxH: Math.round(Math.max(...hs)), minH: Math.round(Math.min(...hs)), climb: Math.round(m.climb != null ? m.climb : up),
       waypoints: wps.map(({ off, ...x }) => x), structures: fixed.structures || [], c: encode(coords),
     };

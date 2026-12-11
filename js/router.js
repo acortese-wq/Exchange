@@ -65,11 +65,12 @@
       this.ea = new Int32Array(E); this.eb = new Int32Array(E);
       this.ecls = new Uint8Array(E); this.elen = new Float32Array(E); this.ecurv = new Float32Array(E);
       this.ename = new Int32Array(E);
+      this.egravel = new Uint8Array(E); // kurze Naturbelag-Verbindung (tools/connect_network.py)
       this.emid = data.edges.map((e) => e[6]);
       this.names = data.names;
       const deg = new Int32Array(nn + 1);
       data.edges.forEach((e, i) => {
-        this.ea[i] = e[0]; this.eb[i] = e[1]; this.ecls[i] = e[2]; this.elen[i] = e[3]; this.ecurv[i] = e[4]; this.ename[i] = e[5];
+        this.ea[i] = e[0]; this.eb[i] = e[1]; this.ecls[i] = e[2]; this.elen[i] = e[3]; this.ecurv[i] = e[4]; this.ename[i] = e[5]; this.egravel[i] = e[7] ? 1 : 0;
         deg[e[0]]++; deg[e[1]]++;
       });
       this.off = new Int32Array(nn + 1);
@@ -145,6 +146,8 @@
       cost *= P.cls[c];
       if (P.curvy) cost *= Math.max(P.min, 1 - P.curvy * Math.min(1, curvPerKm / 350));
       if (penalty && penalty.has(i)) cost *= penalty.factor || 20; // möglichst nie zweimal dieselbe Strasse
+      if (this.egravel[i]) cost *= 3; // Naturbelag nur, wenn es keinen Asphalt-Weg gibt
+      if (this._noAbroad && (this.abroad[this.ea[i]] | this.abroad[this.eb[i]])) cost *= 400; // «ohne Zoll»: Ausland meiden
       return cost;
     }
 
@@ -272,13 +275,37 @@
     /* Route über mehrere Punkte [[lon,lat],…] */
     route(points, prof, opts) {
       opts = opts || {};
+      this._noAbroad = !!(opts.onlyCH && this.abroad);
+      try { return this._route(points, prof, opts); } finally { this._noAbroad = false; }
+    }
+
+    /* Landesgrenze setzen (Ringe [[x,y]·1e5]): markiert Knoten ausserhalb CH/FL */
+    setBorder(rings) {
+      const R_ = rings.map((r) => r.map((p) => [p[0] / 1e5, p[1] / 1e5]));
+      this.border = R_;
+      this.abroad = new Uint8Array(this.nodeCount);
+      for (let i = 0; i < this.nodeCount; i++) this.abroad[i] = this.inCH(this.nx[i], this.ny[i]) ? 0 : 1;
+    }
+    inCH(x, y) {
+      if (!this.border) return true;
+      let inside = false;
+      for (const r of this.border) {
+        for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+          const a = r[i], b = r[j];
+          if ((a[1] > y) !== (b[1] > y) && x < ((b[0] - a[0]) * (y - a[1])) / (b[1] - a[1]) + a[0]) inside = !inside;
+        }
+      }
+      return inside;
+    }
+
+    _route(points, prof, opts) {
       const snaps = points.map((p) => this.snap(p[0], p[1], { noHighway: prof !== "fast" }) || this.snap(p[0], p[1]));
       if (snaps.some((x) => !x)) return null;
       const coords = [];
       const penalty = opts.avoidRepeat ? new Set() : null;
       if (penalty) penalty.factor = opts.repeatFactor || 20;
       const legs = [];
-      let cost = 0;
+      let cost = 0, gravelM = 0;
       for (let i = 0; i < snaps.length - 1; i++) {
         const l = this.leg(snaps[i], snaps[i + 1], prof, penalty);
         if (!l) return null;
@@ -289,8 +316,11 @@
           if (!q || q[0] !== p[0] || q[1] !== p[1]) coords.push(p);
         }
         if (penalty) l.edges.forEach((e) => penalty.add(e));
+        l.edges.forEach((e) => { if (this.egravel[e]) gravelM += this.elen[e]; });
       }
-      return this.describe(coords, snaps, cost);
+      const out = this.describe(coords, snaps, cost);
+      out.gravelM = gravelM;
+      return out;
     }
 
     describe(coords, snaps, cost) {
@@ -313,7 +343,8 @@
       const rnd = mulberry(seed);
       const out = [];
       for (let v = 0; v < variants; v++) {
-        const bearing0 = rnd() * 2 * Math.PI;
+        // Richtung vorgeben (0 = Norden, im Uhrzeigersinn, Bogenmass) – sonst zufällig
+        const bearing0 = opts.bearing != null ? opts.bearing + (rnd() - 0.5) * 1.1 : rnd() * 2 * Math.PI;
         let scale = 1;
         let best = null;
         for (let iter = 0; iter < 3; iter++) {
@@ -336,12 +367,13 @@
             // ausserhalb des Netzes (z. B. jenseits der Grenze) → Richtung Start zurückziehen
             for (const f of [1, 0.85, 0.7, 0.55, 0.4, 0.25]) {
               const x = lon + (p[0] - lon) * f, y = lat + (p[1] - lat) * f;
+              if (opts.onlyCH && !this.inCH(x, y)) continue;
               const s = this.snap(x, y, { maxCls: 2, noHighway: true });
-              if (s && s.d < 2500) return [s.lon, s.lat];
+              if (s && s.d < 2500 && (!opts.onlyCH || this.inCH(s.lon, s.lat))) return [s.lon, s.lat];
             }
             return null;
           }).filter(Boolean);
-          const r_ = this.route(via, prof, { avoidRepeat: true });
+          const r_ = this.route(via, prof, { avoidRepeat: true, onlyCH: opts.onlyCH });
           if (!r_) break;
           r_.via = via;
           if (!best || Math.abs(r_.lengthKm - km) < Math.abs(best.lengthKm - km)) best = r_;
@@ -353,6 +385,16 @@
           best.variant = v;
           best.repeat = repeatShare(best.coords);
           best.score = best.curvPerKm - (Math.abs(best.lengthKm - km) / km) * 300 - best.repeat * 1500;
+          if (opts.bearing != null) {
+            // Schwerpunkt der Runde soll in der gewünschten Richtung liegen
+            let mx = 0, my = 0;
+            const st = Math.max(1, Math.floor(best.coords.length / 200));
+            let k = 0;
+            for (let i = 0; i < best.coords.length; i += st, k++) { mx += best.coords[i][0]; my += best.coords[i][1]; }
+            const b = Math.atan2((mx / k - lon) * Math.cos(lat * rad), my / k - lat);
+            const dev = Math.abs(((b - opts.bearing + 3 * Math.PI) % (2 * Math.PI)) - Math.PI);
+            best.score -= (dev / Math.PI) * 500;
+          }
           out.push(best);
         }
       }
@@ -368,7 +410,16 @@
     const maxEval = opts.maxEval || 45;
     const est = (pts) => { let L = 0; for (let i = 1; i < pts.length; i++) L += dist(pts[i - 1].lon, pts[i - 1].lat, pts[i].lon, pts[i].lat); return (L * 1.45) / 1000; };
     const S = { lon, lat };
-    const near = passes.filter((p) => dist(lon, lat, p.lon, p.lat) / 1000 * 2.6 < km * 1.1);
+    let near = passes.filter((p) => dist(lon, lat, p.lon, p.lat) / 1000 * 2.6 < km * 1.1 && (!opts.onlyCH || this.inCH(p.lon, p.lat)));
+    if (opts.bearing != null) {
+      // nur Pässe in der gewünschten Himmelsrichtung (±75°); ganz nahe Pässe zählen immer
+      const dir = near.filter((p) => {
+        if (dist(lon, lat, p.lon, p.lat) < 8000) return true;
+        const b = Math.atan2((p.lon - lon) * Math.cos(lat * rad), p.lat - lat);
+        return Math.abs(((b - opts.bearing + 3 * Math.PI) % (2 * Math.PI)) - Math.PI) < 75 * rad;
+      });
+      if (dir.length) near = dir;
+    }
     const cands = [];
     for (let a = 0; a < near.length; a++) {
       cands.push([near[a]]);
@@ -388,16 +439,38 @@
       const key = x.ps.map((p) => p.id).slice().sort().join("+");
       if (seen.has(key + x.ps.length) && x.ps.length > 1 && seen.size > maxEval) continue;
       seen.add(key + x.ps.length);
-      const r = this.route([[lon, lat]].concat(x.ps.map((p) => [p.lon, p.lat]), [[lon, lat]]), prof, { avoidRepeat: true });
+      const r = this.route([[lon, lat]].concat(x.ps.map((p) => [p.lon, p.lat]), [[lon, lat]]), prof, { avoidRepeat: true, onlyCH: opts.onlyCH });
       if (!r || r.lengthKm > km * 1.2) continue;
       r.repeat = repeatShare(r.coords);
       r.passes = x.ps.map((p) => p.id);
       r.via = [[lon, lat]].concat(x.ps.map((p) => [p.lon, p.lat]), [[lon, lat]]);
-      r.score = r.curvPerKm + x.ps.length * 30 - r.repeat * 1500 - (Math.abs(r.lengthKm - km) / km) * 250;
+      // Stichstrassen (hoch und wieder runter) dürfen doppelt gefahren werden → geringere Strafe
+      r.score = r.curvPerKm + x.ps.length * 30 - r.repeat * (opts.repeatW || 1500) - (Math.abs(r.lengthKm - km) / km) * 250;
       out.push(r);
     }
     return out.sort((a, b) => b.score - a.score);
   };
+
+  /* Aus vielen Varianten n deutlich verschiedene wählen (wie «Round-Trip Routing» bei Garmin):
+     die beste zuerst, dann jeweils die beste, die sich mit den gewählten wenig überschneidet. */
+  function pickDistinct(variants, n) {
+    n = n || 3;
+    const cells = variants.map((v) => {
+      const set = new Set();
+      for (const p of resample(v.coords, 250)) set.add(Math.round(p[0] / 0.004) + ":" + Math.round(p[1] / 0.003));
+      return set;
+    });
+    const overlap = (a, b) => { let k = 0; for (const x of a) if (b.has(x)) k++; return k / Math.max(1, Math.min(a.size, b.size)); };
+    const chosen = [];
+    for (const lim of [0.55, 0.75, 0.9, 1.01]) {
+      for (let i = 0; i < variants.length && chosen.length < n; i++) {
+        if (chosen.includes(i)) continue;
+        if (chosen.every((j) => overlap(cells[i], cells[j]) < lim)) chosen.push(i);
+      }
+      if (chosen.length >= n) break;
+    }
+    return chosen.map((i) => variants[i]);
+  }
 
   /* Anteil doppelt befahrener Strecke (Hin- und Rückweg auf derselben Strasse) */
   function repeatShare(coords) {
@@ -562,7 +635,7 @@
     return best.map((i) => passes[i]);
   }
 
-  const api = { Network, PROFILES, SPEED, dist, resample, fixStructures, toGPX, encodePlan, decodePlan, repeatShare, orderPasses };
+  const api = { Network, PROFILES, SPEED, dist, resample, fixStructures, toGPX, encodePlan, decodePlan, repeatShare, orderPasses, pickDistinct };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.PFRouter = api;
 })(typeof window !== "undefined" ? window : globalThis);

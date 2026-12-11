@@ -70,7 +70,17 @@ test("Klassiker: alle Rundtouren schliessen sich, kaum doppelte Strassen, Auslan
   for (const r of loops) {
     const a = r.coords[0], b = r.coords[r.coords.length - 1];
     assert.ok(M.segDist(a, b) < 300, `${r.id}: Start ≠ Ziel`);
-    assert.ok(P.repeatShare(r.coords) < 0.1, `${r.id}: ${Math.round(P.repeatShare(r.coords) * 100)} % doppelt`);
+    // Stich-Touren fahren Sackgassen bewusst hoch und wieder runter
+    assert.ok(P.repeatShare(r.coords) < (r.stich ? 0.45 : 0.1), `${r.id}: ${Math.round(P.repeatShare(r.coords) * 100)} % doppelt`);
   }
+  // Bündner Kurvenrunden inkl. Stichstrassen (Arosa, Safiental, Avers …) sind dabei und kurvig
+  for (const id of ["runde_davos_thusis", "runde_arosa", "runde_safiental", "runde_avers", "runde_surselva"]) {
+    const r = tours.find((x) => x.id === id);
+    assert.ok(r, `${id} fehlt`);
+    const m = M.analyze(r.coords);
+    assert.ok(m.curvesPerKm > 0.8, `${id}: nur ${m.curvesPerKm.toFixed(2)} Kurven/km`);
+  }
+  const arosa = tours.find((x) => x.id === "runde_arosa");
+  assert.ok(arosa.waypoints.some((w) => w.name === "Arosa"), "Arosa nicht angefahren");
   for (const id of ["stelvio", "gavia", "mortirolo", "silvretta", "reschen"]) assert.ok(tours.find((r) => r.id === id), `${id} fehlt`);
 });

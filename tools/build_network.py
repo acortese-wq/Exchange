@@ -312,7 +312,7 @@ def main():
         node_arr[2 * i + 1] = round(k[1] * 1e5)
     data = {
         "source": "swissTLM3D © swisstopo; Ausland: Overture Maps (ODbL, © OpenStreetMap-Mitwirkende)", "generated": time.strftime("%Y-%m-%d"),
-        "format": "nodes: [x,y]*1e5; edges: [a, b, klasse(0 Autobahn,1 Haupt,2 Verbindung,3 Neben), länge m, kurvigkeit °, name, deltas*1e5]",
+        "format": "nodes: [x,y]*1e5; edges: [a, b, klasse(0 Autobahn,1 Haupt,2 Verbindung,3 Neben), länge m, kurvigkeit °, name, deltas*1e5, [Naturbelag 1]]",
         "names": [n for n, _ in sorted(names.items(), key=lambda x: x[1])],
         "nodes": node_arr, "edges": out_edges,
     }
@@ -320,6 +320,9 @@ def main():
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
     print(f"{len(nodes)} Knoten, {len(out_edges)} Kanten, {total / 1000:.0f} km Strassen, "
           f"{os.path.getsize(OUT) / 1e6:.1f} MB, {time.time() - t0:.0f} s")
+    # Nahtstellen schliessen, kurze Naturbelag-Verbindungen, unerreichbare Inseln entfernen
+    import connect_network
+    connect_network.main(OUT)
 
 
 if __name__ == "__main__":

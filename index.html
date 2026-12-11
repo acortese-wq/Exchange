@@ -30,6 +30,7 @@
     <section id="tab-list" class="tab-body">
       <h2 class="large-title">Entdecken</h2>
       <button class="cta" id="ctaRound"><span class="big">🧭</span><b>Rundtour ab meinem Start</b><small>Start setzen – die App schlägt passende Runden vor</small></button>
+      <div id="nearSuggest" class="near"></div>
       <div class="filters">
         <div class="chips" id="badgeFilter">
           <button class="chip active" data-badge="">Alle</button>
@@ -76,7 +77,12 @@
       <div id="roundOpts" class="round-opts hidden">
         <div class="seg" id="roundUnit"><button data-unit="km" class="active">Distanz</button><button data-unit="h">Fahrzeit</button></div>
         <label class="range"><input type="range" id="roundVal" min="40" max="400" step="10" value="150"><b id="roundLbl">150 km</b></label>
+        <label class="toggle-row"><input type="checkbox" id="stichOn"><span>🌀 Kurvige Stichstrassen</span><small>Arosa, Safiental, Vals, Avers, Samnaun, Soglio … auch Sackgassen – hoch und wieder runter, maximal Kurven pro km</small></label>
         <label class="toggle-row"><input type="checkbox" id="passCollect"><span>⛰ Pässe sammeln</span><small>möglichst viele Passhöhen in der verfügbaren Zeit – auch Klausen, Susten, Nufenen, Lukmanier …</small></label>
+        <div class="dir-row"><span>🧭 Richtung</span>
+          <div class="seg small" id="dirSeg"><button data-dir="" class="active">egal</button><button data-dir="0">N</button><button data-dir="90">O</button><button data-dir="180">S</button><button data-dir="270">W</button></div></div>
+        <label class="toggle-row"><input type="checkbox" id="onlyCH"><span>🇨🇭 Ohne Grenzübertritt</span><small>nur Schweiz und Liechtenstein – kein Zoll, kein Ausweis, keine Vignette im Ausland</small></label>
+        <label class="toggle-row"><input type="checkbox" id="pauseOn"><span>☕ Pausenstopp einplanen</span><small>Passrestaurant, Hospiz, Café oder Gasthaus etwa zur Halbzeit – 15 bis 30 min sind in der Zeit eingerechnet</small></label>
       </div>
       <h3 class="sub-h">Fahrstil</h3>
       <div class="seg big" id="profSeg">

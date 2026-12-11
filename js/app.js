@@ -311,7 +311,11 @@
     document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === tab));
     ["list", "planner", "saved"].forEach((k) => $("tab-" + k).classList.toggle("hidden", tab !== k));
     $("tab-detail").classList.add("hidden");
-    if (tab === "planner") { renderPlanner(); ensureNetwork(); if (!planner.result && !planner.points.length) renderResult(); }
+    if (tab === "planner") {
+      renderPlanner(); ensureNetwork();
+      if (!planner.result && !planner.points.length) renderResult();
+      if (planner.needRecompute) { planner.needRecompute = false; if (!planner.result) recompute(); }
+    }
     if (tab === "saved") renderSaved();
     drawPlanEntities();
     if (tab === "planner" && planner.result) fitPlan();
@@ -425,7 +429,8 @@
     const ext = (INFO.summits || []).filter((x) => !ids.has(x.id)).map((x) => ({ id: x.id, name: x.pass, region: x.region, height: x.height, lon: x.lon, lat: x.lat, info: x }));
     return (summitCache = own.concat(ext));
   }
-  const passById = (id) => allSummits().find((x) => x.id === id);
+  const curvyEnds = () => INFO.curvyEnds || [];
+  const passById = (id) => allSummits().find((x) => x.id === id) || curvyEnds().find((x) => x.id === id);
   const passLabel = (id) => (passById(id) || { name: id }).name;
   let abroad = null;
   fetch("data/places_abroad.json").then((r) => r.json()).then((d) => (abroad = d.places)).catch(() => {});
@@ -433,7 +438,10 @@
   async function ensureNetwork() {
     if (state.net) return state.net;
     if (!state.netPromise) {
-      state.netPromise = fetch("data/network.json").then((r) => r.json()).then((d) => (state.net = new P.Network(d)));
+      state.netPromise = Promise.all([
+        fetch("data/network.json").then((r) => r.json()),
+        fetch("data/border.json").then((r) => r.json()).catch(() => null),
+      ]).then(([d, b]) => { const n = new P.Network(d); if (b) n.setBorder(b.rings); return (state.net = n); });
     }
     return state.netPromise;
   }
@@ -471,6 +479,12 @@
     setChainRound(v) { planner.chainRound = v; renderPlanner(); recompute(); },
     reverse() { planner.points.reverse(); renderPlanner(); recompute(); },
     clear() { planner.points = []; planner.result = null; planner.variants = []; renderPlanner(); drawPlanEntities(); },
+    selectVariant(i) {
+      if (!planner.variants[i] || i === planner.variantIdx) return;
+      planner.variantIdx = i;
+      planner.seq++;
+      useResult(planner.variants[i]);
+    },
     nextVariant() {
       if (!planner.variants.length) return;
       planner.variantIdx = (planner.variantIdx + 1) % planner.variants.length;
@@ -495,6 +509,10 @@
     setSeg("profSeg", "prof", planner.profile);
     setSeg("roundUnit", "unit", planner.unit);
     $("roundOpts").classList.toggle("hidden", planner.mode !== "round");
+    setSeg("dirSeg", "dir", planner.dir == null ? "" : String(planner.dir));
+    $("onlyCH").checked = !!planner.onlyCH;
+    $("pauseOn").checked = !!planner.pause;
+    $("stichOn").checked = !!planner.stich;
     $("abActions").classList.toggle("hidden", planner.mode !== "ab");
     $("chainOpts").classList.toggle("hidden", planner.mode !== "chain");
     if (planner.mode === "chain") {
@@ -593,8 +611,20 @@
     { key: "halb", icon: "🌄", label: "Halbtag", h: 3 },
     { key: "tag", icon: "🏔", label: "Tagestour", h: 5 },
     { key: "paesse", icon: "⛰", label: "Pässe-Jagd", h: 4, passes: true },
+    { key: "stich", icon: "🌀", label: "Kurven-Stich", h: 3, stich: true },
   ];
+  // Einstellungen für Rundtouren (bleiben gespeichert)
+  const PREF_KEY = "passfahrt.prefs.v1";
+  try { Object.assign(planner, { dir: null, onlyCH: false, pause: false, sugH: 2, stich: false }, JSON.parse(localStorage.getItem(PREF_KEY)) || {}); } catch (e) { /* egal */ }
+  const savePrefs = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify({ dir: planner.dir, onlyCH: planner.onlyCH, pause: planner.pause, sugH: planner.sugH, stich: planner.stich })); } catch (e) { /* egal */ } };
+  const DIRS = { 0: "Norden", 45: "Nordosten", 90: "Osten", 135: "Südosten", 180: "Süden", 225: "Südwesten", 270: "Westen", 315: "Nordwesten" };
+  /* Pause: ab 1¼ h Fahrt 15 min, ab 2½ h 30 min – in der Gesamtzeit eingerechnet */
+  const pauseMin = (h) => (!planner.pause || h < 1.25 ? 0 : h >= 2.5 ? 30 : 15);
+  const driveH = (h) => Math.max(0.5, h - pauseMin(h) / 60);
+  planner.sugCache = new Map();
+  planner.sugPending = new Set();
   let suggestSeq = 0;
+
   function nearbyClassics(p) {
     const out = [];
     for (const r of state.routes) {
@@ -608,62 +638,224 @@
     }
     return out.sort((a, b) => a.d - b.d).slice(0, 3);
   }
-  async function renderSuggestions() {
+  function sugItems() {
+    return SUGGEST.concat([{ key: "eigen", icon: "⏲", label: "Eigene Dauer", h: planner.sugH }]);
+  }
+  const sugBase = (start) => `${start.lon.toFixed(4)},${start.lat.toFixed(4)}|${planner.profile}|${planner.dir == null ? "-" : planner.dir}|${planner.onlyCH ? 1 : 0}`;
+  const sugKeyOf = (base, it) => `${base}|${it.passes ? 1 : it.stich ? 2 : 0}|${driveH(it.h)}`;
+
+  function renderSuggestions() {
     const el = $("roundSuggest");
     const start = planner.points[0];
-    if (planner.mode !== "round" || !start) { el.innerHTML = ""; planner.suggest = null; return; }
-    const key = `${start.lon.toFixed(4)},${start.lat.toFixed(4)},${planner.profile}`;
-    if (planner.suggest && planner.suggest.key === key) return drawSuggestions();
-    const my = ++suggestSeq;
-    planner.suggestKey = null;
-    planner.suggest = { key, items: SUGGEST.map((x) => ({ ...x, state: "busy" })), classics: nearbyClassics(start) };
-    drawSuggestions();
-    // Berechnung im Web Worker (js/suggest-worker.js) – die Oberfläche bleibt bedienbar
-    if (!state.sugWorker) {
-      state.sugWorker = new Worker("js/suggest-worker.js");
-      state.sugWorker.onmessage = (e) => {
-        const m = e.data, sg = planner.suggest;
-        if (!sg || m.id !== sg.id) return;
-        const it = sg.items.find((x) => x.key === m.key);
-        if (!it) return;
-        Object.assign(it, { state: m.state, variants: m.variants, res: m.variants && m.variants[0], km: m.km, time: m.time, curves: m.curves });
-        it.passNames = it.res && it.res.passes ? it.res.passes.map(passLabel) : [];
-        drawSuggestions();
-      };
-    }
-    planner.suggest.id = my;
-    state.sugWorker.postMessage({
-      id: my, start: { lon: start.lon, lat: start.lat }, profile: planner.profile,
-      items: SUGGEST.map(({ key, h, passes }) => ({ key, h, passes: !!passes })),
-      summits: allSummits().map(({ id, lon, lat }) => ({ id, lon, lat })),
-      veh: { cruise: VEH[state.vehicle].cruise, aLat: VEH[state.vehicle].aLat },
+    if (planner.mode !== "round" || !start) { el.innerHTML = ""; planner.suggest = null; drawNear(); return; }
+    const base = sugBase(start);
+    const items = sugItems().map((x) => {
+      const k = sugKeyOf(base, x);
+      const c = planner.sugCache.get(k);
+      return Object.assign({}, x, { ck: k, dh: driveH(x.h), pm: pauseMin(x.h) }, c || { state: "busy" });
     });
+    if (!planner.suggest || planner.suggest.start !== start) planner.suggestKey = null;
+    planner.suggest = { start, items, classics: nearbyClassics(start) };
+    const missing = items.filter((x) => x.state === "busy" && !planner.sugPending.has(x.ck));
+    if (missing.length) {
+      // Berechnung im Web Worker (js/suggest-worker.js) – die Oberfläche bleibt bedienbar
+      if (!state.sugWorker) {
+        state.sugWorker = new Worker("js/suggest-worker.js");
+        state.sugWorker.onmessage = (e) => {
+          const m = e.data;
+          planner.sugPending.delete(m.key);
+          const res = m.variants && m.variants[0];
+          planner.sugCache.set(m.key, { state: m.state, variants: m.variants, res, km: m.km, time: m.time, curves: m.curves,
+            passNames: res && res.passes ? res.passes.map(passLabel) : [] });
+          if (planner.sugCache.size > 80) planner.sugCache.delete(planner.sugCache.keys().next().value);
+          renderSuggestions();
+        };
+      }
+      // noch offene Aufträge des alten Starts werden im Worker abgebrochen → hier neu einreihen
+      const todo = items.filter((x) => x.state === "busy");
+      planner.sugPending = new Set(todo.map((x) => x.ck));
+      state.sugWorker.postMessage({
+        id: ++suggestSeq, start: { lon: start.lon, lat: start.lat }, profile: planner.profile,
+        dir: planner.dir, onlyCH: planner.onlyCH,
+        items: todo.map((x) => ({ key: x.ck, h: x.dh, passes: !!x.passes, stich: !!x.stich })),
+        summits: allSummits().map(({ id, lon, lat }) => ({ id, lon, lat })),
+        ends: curvyEnds().map(({ id, lon, lat }) => ({ id, lon, lat })),
+        veh: { cruise: VEH[state.vehicle].cruise, aLat: VEH[state.vehicle].aLat },
+      });
+    }
+    if (planner.pause) ensurePois().then(drawSuggestions);
+    drawSuggestions();
   }
+
+  function sugPause(it) {
+    if (!it.pm || !it.res || !pois) return null;
+    if (it.pauseFor !== it.res) {
+      const c = planner.sugCache.get(it.ck);
+      if (c && c.pauseFor === it.res) Object.assign(it, { pauseInfo: c.pauseInfo, pauseFor: c.pauseFor });
+      else {
+        it.pauseInfo = findPause(P.resample(it.res.coords, 12)); it.pauseFor = it.res;
+        if (c) Object.assign(c, { pauseInfo: it.pauseInfo, pauseFor: it.res });
+      }
+    }
+    return it.pauseInfo;
+  }
+  function sugLine(it) {
+    if (it.state === "busy") return "wird berechnet …";
+    if (it.state === "none") return planner.onlyCH ? "keine Runde ohne Grenzübertritt" : "keine passende Runde";
+    return `${fmt(it.km)} km · ${fmtTime(it.time)}${it.pm ? ` + ${it.pm}′ ☕` : ""} · ${fmt(it.curves, 1)} Kurven/km`;
+  }
+  function sugButton(it, active) {
+    const pz = sugPause(it);
+    return `<button class="sug${active === it.key ? " on" : ""}" data-sug="${it.key}" ${it.state !== "ok" ? "disabled" : ""}>
+        <span class="ic">${it.icon}</span><b>${it.label}${it.key === "eigen" ? ` · ${fmtH(it.h)}` : ""}</b>
+        <small>${sugLine(it)}</small>
+        ${it.passNames && it.passNames.length ? `<small class="pn">${it.stich ? "🌀" : "⛰"} ${escapeHtml(it.passNames.join(" · "))}</small>` : ""}
+        ${pz ? `<small class="pz">☕ ${escapeHtml(pz.name)}</small>` : ""}
+      </button>`;
+  }
+  const fmtH = (h) => (h % 1 ? `${Math.floor(h)} h ${String(Math.round((h % 1) * 60)).padStart(2, "0")}` : `${h} h`);
+
   function drawSuggestions() {
     const sg = planner.suggest;
-    if (!sg) return;
+    if (!sg) return drawNear();
     const active = planner.suggestKey;
-    $("roundSuggest").innerHTML = `<h3 class="sub-h">Vorschläge ab ${escapeHtml(planner.points[0].name)}</h3>
-      <div class="suggest">${sg.items.map((it) => `<button class="sug${active === it.key ? " on" : ""}" data-sug="${it.key}" ${it.state !== "ok" ? "disabled" : ""}>
-        <span class="ic">${it.icon}</span><b>${it.label}</b>
-        <small>${it.state === "busy" ? "wird berechnet …" : it.state === "none" ? "keine passende Runde" : `${fmt(it.km)} km · ${fmtTime(it.time)} · ${fmt(it.curves, 1)} Kurven/km`}</small>
-        ${it.passNames && it.passNames.length ? `<small class="pn">⛰ ${escapeHtml(it.passNames.join(" · "))}</small>` : ""}
-      </button>`).join("")}</div>
+    const opts = [planner.dir != null ? `Richtung ${DIRS[planner.dir]}` : "", planner.onlyCH ? "ohne Grenzübertritt" : "", planner.pause ? "mit Pause" : ""].filter(Boolean).join(" · ");
+    $("roundSuggest").innerHTML = `<h3 class="sub-h">Vorschläge ab ${escapeHtml(sg.start.name)}</h3>
+      ${opts ? `<p class="hint sug-opts">${opts}</p>` : ""}
+      <div class="suggest">${sg.items.filter((x) => x.key !== "eigen").map((it) => sugButton(it, active)).join("")}</div>
+      <div class="stepper"><span>⏲ Eigene Dauer${planner.pause ? " inkl. Pause" : ""}</span>
+        <button data-step="-0.25" aria-label="kürzer" ${planner.sugH <= 0.75 ? "disabled" : ""}>−</button><b>${fmtH(planner.sugH)}</b><button data-step="0.25" aria-label="länger" ${planner.sugH >= 10 ? "disabled" : ""}>+</button></div>
+      <div class="suggest one">${sugButton(sg.items.find((x) => x.key === "eigen"), active)}</div>
       ${sg.classics.length ? `<h3 class="sub-h">Klassiker in der Nähe</h3><div class="suggest">${sg.classics.map((c) => `<button class="sug classic" data-classic="${c.r.id}">
         <span class="ic">⭐</span><b>${escapeHtml(c.r.name)}</b><small>${fmt(c.r.m.lengthKm)} km · ${c.r.m.hairpins} Kehren · ${c.d < 1500 ? "startet hier" : `Einstieg ${escapeHtml(c.at.name)}, ${fmt(c.d / 1000, 0)} km entfernt`}</small></button>`).join("")}</div>` : ""}`;
+    drawNear();
   }
   function pickSuggestion(key) {
     const it = planner.suggest && planner.suggest.items.find((x) => x.key === key);
     if (!it || !it.res) return;
+    clearTimeout(recompT);
+    planner.needRecompute = false;
     planner.suggestKey = key;
     planner.unit = "h"; planner.val = it.h; planner.passCollect = !!it.passes;
     $("passCollect").checked = planner.passCollect;
+    if (it.stich !== undefined && !!it.stich !== !!planner.stich && it.key !== "eigen") { planner.stich = !!it.stich; savePrefs(); }
     planner.variants = it.variants; planner.variantIdx = 0;
     planner.seq++;
     renderPlanner();
     useResult(it.res);
     drawSuggestions();
     setTimeout(fitPlan, 300);
+  }
+  function setSugH(h) {
+    planner.sugH = Math.max(0.75, Math.min(10, Math.round(h * 4) / 4));
+    savePrefs();
+    planner.suggestKey = planner.suggestKey === "eigen" ? null : planner.suggestKey;
+    clearTimeout(state.sugHT);
+    drawSuggestions();
+    state.sugHT = setTimeout(renderSuggestions, 400); // erst rechnen, wenn nicht mehr getippt wird
+  }
+  function setRoundOpt(k, v) {
+    planner[k] = v;
+    savePrefs();
+    planner.suggestKey = null;
+    renderPlanner();
+    if (planner.mode === "round" && planner.points.length) recompute();
+  }
+
+  // ---------- Pausenorte (Overture places, tools/build_pois.py) ----------
+  let pois = null, poiGrid = null, poiPromise = null;
+  const POI_CELL = 0.01;
+  const POI_CAT = ["Restaurant", "Café", "Gasthaus", "Bar", "Glace"];
+  function ensurePois() {
+    if (!poiPromise) {
+      poiPromise = fetch("data/pois.json").then((r) => r.json()).then((d) => {
+        const sm = allSummits();
+        pois = d.p.map(([x, y, c, n]) => {
+          const lon = x / 1e5, lat = y / 1e5;
+          const pass = sm.find((s) => P.dist(lon, lat, s.lon, s.lat) < 1500);
+          return { lon, lat, c, name: n, pass: pass ? pass.name : null };
+        });
+        poiGrid = new Map();
+        pois.forEach((p, i) => {
+          const k = Math.floor(p.lon / POI_CELL) + ":" + Math.floor(p.lat / POI_CELL);
+          if (!poiGrid.has(k)) poiGrid.set(k, []);
+          poiGrid.get(k).push(i);
+        });
+      }).catch(() => { pois = []; poiGrid = new Map(); });
+    }
+    return poiPromise;
+  }
+  /* Bester Pausenort an der Route: etwa zur Halbzeit, Passhöhen und Hospize bevorzugt */
+  function findPause(coords) {
+    if (!pois || coords.length < 2) return null;
+    const s = [0];
+    for (let i = 1; i < coords.length; i++) s.push(s[i - 1] + P.dist(coords[i - 1][0], coords[i - 1][1], coords[i][0], coords[i][1]));
+    const L = s[s.length - 1];
+    const best = new Map();
+    for (let i = 0; i < coords.length; i += 8) {
+      const f = s[i] / L;
+      if (f < 0.28 || f > 0.75) continue;
+      const [lon, lat] = coords[i];
+      const gx = Math.floor(lon / POI_CELL), gy = Math.floor(lat / POI_CELL);
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+        for (const pi of poiGrid.get(gx + dx + ":" + (gy + dy)) || []) {
+          const p = pois[pi];
+          const d = P.dist(lon, lat, p.lon, p.lat);
+          if (d > 220) continue;
+          let sc = [3, 3, 2.5, 1, 1.5][p.c] - Math.abs(f - 0.5) * 7 - d / 120;
+          if (p.pass) sc += 4;
+          if (/hospiz|ospizio|passhöhe|passo |pass[ -]?hotel|bergrestaurant|alp/i.test(p.name)) sc += 2;
+          const o = best.get(pi);
+          if (!o || sc > o.sc) best.set(pi, { sc, s: s[i], d, f });
+        }
+      }
+    }
+    let top = null;
+    best.forEach((v, pi) => { if (!top || v.sc > top.sc) top = Object.assign({ pi }, v); });
+    if (!top) return null;
+    const p = pois[top.pi];
+    return { name: p.name, cat: POI_CAT[p.c], pass: p.pass, lon: p.lon, lat: p.lat, km: top.s / 1000, frac: top.f, off: top.d };
+  }
+
+  // ---------- Entdecken: Runden ab meinem Standort ----------
+  function placeName(lon, lat) {
+    const z = state.zones ? state.zones.at(lon, lat) : -1;
+    return z >= 0 && state.zones.zones[z].name ? state.zones.zones[z].name : null;
+  }
+  function locateForExplore(silent) {
+    if (!navigator.geolocation) return !silent && toast("Standort wird von diesem Gerät nicht unterstützt.");
+    state.nearBusy = true; drawNear();
+    navigator.geolocation.getCurrentPosition((pos) => {
+      state.nearBusy = false;
+      const lon = pos.coords.longitude, lat = pos.coords.latitude;
+      const town = placeName(lon, lat);
+      const p = { lon, lat, name: town ? `Mein Standort (${town})` : "Mein Standort", town, gps: true };
+      state.nearStart = p;
+      // Planer nur übernehmen, wenn dort noch nichts Eigenes geplant ist
+      if (!planner.points.length || planner.points[0].gps) {
+        planner.mode = "round";
+        planner.points = [p];
+        planner.result = null;
+        planner.needRecompute = true;
+        renderPlanner();
+      } else drawNear();
+    }, () => { state.nearBusy = false; drawNear(); if (!silent) toast("Standort konnte nicht ermittelt werden."); }, { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 });
+  }
+  function drawNear() {
+    const el = $("nearSuggest");
+    if (!el) return;
+    const sg = planner.suggest;
+    const own = sg && state.nearStart && sg.start === state.nearStart;
+    if (!own) {
+      el.innerHTML = state.nearBusy ? `<p class="hint">📍 Standort wird ermittelt …</p>`
+        : `<button class="near-btn" id="nearLocate">📍 Runden ab meinem Standort zeigen</button>`;
+      return;
+    }
+    const best = sg.items.filter((x) => ["kurz", "halb", "tag"].includes(x.key));
+    const cl = sg.classics[0];
+    el.innerHTML = `<h3 class="sub-h">Runden ab deinem Standort${sg.start.town ? ` (${escapeHtml(sg.start.town)})` : ""}</h3>
+      <div class="suggest">${best.map((it) => sugButton(it, null).replace("data-sug=", "data-near=")).join("")}
+      ${cl ? `<button class="sug classic" data-classic="${cl.r.id}"><span class="ic">⭐</span><b>${escapeHtml(cl.r.name)}</b><small>Klassiker · ${fmt(cl.r.m.lengthKm)} km · ${cl.d < 1500 ? "startet hier" : `${fmt(cl.d / 1000, 0)} km entfernt`}</small></button>` : ""}</div>`;
   }
 
   // ---------- Berechnung ----------
@@ -683,23 +875,40 @@
     if (seq !== planner.seq) return;
     let res;
     if (planner.mode === "round") {
-      let km = planner.unit === "km" ? planner.val : planner.val * 48; // Startwert ≈ 48 km/h Schnitt
+      const hDrive = planner.unit === "h" ? driveH(planner.val) : 0; // Fahrzeit ohne Pause
+      let km = planner.unit === "km" ? planner.val : hDrive * 48; // Startwert ≈ 48 km/h Schnitt
       const summits = allSummits();
+      const ro = { bearing: planner.dir == null ? null : (planner.dir * Math.PI) / 180, onlyCH: planner.onlyCH };
       const gen = (k) => {
-        if (planner.passCollect) {
-          // Pässe sammeln: möglichst viele Passhöhen, Verbindungen kurvig, nie zweimal dieselbe Strasse
-          const v = net.passTour(pts[0].lon, pts[0].lat, k, planner.profile, summits, { maxEval: 30 });
+        if (planner.stich) {
+          // kurvige Ziele, auch Sackgassen (hoch und runter) – optional zusammen mit Pässen
+          const targets = curvyEnds().concat(planner.passCollect ? summits : []);
+          const v = net.passTour(pts[0].lon, pts[0].lat, k, planner.profile, targets, Object.assign({ maxEval: 24, repeatW: 250 }, ro));
           if (v.length) return v;
         }
-        return net.roundTrip(pts[0].lon, pts[0].lat, k, planner.profile, { seed: Math.round(pts[0].lon * 1e4 + pts[0].lat * 1e3) });
+        if (planner.passCollect) {
+          // Pässe sammeln: möglichst viele Passhöhen, Verbindungen kurvig, nie zweimal dieselbe Strasse
+          const v = net.passTour(pts[0].lon, pts[0].lat, k, planner.profile, summits, Object.assign({ maxEval: 30 }, ro));
+          if (v.length) return v;
+        }
+        return net.roundTrip(pts[0].lon, pts[0].lat, k, planner.profile, Object.assign({ seed: Math.round(pts[0].lon * 1e4 + pts[0].lat * 1e3) }, ro));
       };
       planner.variants = gen(km);
       if (planner.unit === "h" && planner.variants.length) {
         // Fahrzeit-Ziel: mit tatsächlicher Fahrzeit (inkl. 50 innerorts) nachjustieren
-        const t = estimateTime(planner.variants[0]);
-        km = km * ((planner.val * 3600) / t);
-        planner.variants = gen(km);
+        const T = hDrive * 3600;
+        let best = { v: planner.variants, t: estimateTime(planner.variants[0]) };
+        for (let k = 0; k < 3 && Math.abs(1 - T / best.t) > 0.12; k++) {
+          km *= Math.max(0.6, Math.min(1.6, T / best.t));
+          const v = gen(km);
+          if (!v.length) break;
+          const t = estimateTime(v[0]);
+          if (Math.abs(t - T) < Math.abs(best.t - T)) best = { v, t };
+          else break;
+        }
+        planner.variants = best.v;
       }
+      planner.variants = P.pickDistinct(planner.variants, 3); // drei deutlich verschiedene Strecken
       planner.variantIdx = 0;
       res = planner.variants[0];
     } else if (planner.mode === "chain") {
@@ -717,7 +926,7 @@
     if (seq !== planner.seq) return;
     if (!res) {
       planner.result = null;
-      $("planResult").innerHTML = `<div class="result"><div class="note">Keine Verbindung gefunden. Liegen alle Punkte in Graubünden an einer befahrbaren Strasse?</div></div>`;
+      $("planResult").innerHTML = `<div class="result"><div class="note">${planner.mode === "round" && planner.onlyCH ? "Keine Rundtour ohne Grenzübertritt gefunden – Option «Ohne Grenzübertritt» ausschalten oder eine andere Richtung wählen." : "Keine Verbindung gefunden. Liegen alle Punkte in Graubünden an einer befahrbaren Strasse?"}</div></div>`;
       return;
     }
     useResult(res);
@@ -736,13 +945,19 @@
     const m = M.analyze(coords);
     const pp = res.chainPts && res.chainPts.length ? res.chainPts : planner.points;
     const r = {
-      id: "plan", name: planner.mode === "chain" && res.passes ? `Pässe: ${res.passes.map(passLabel).join(" · ")}` : planner.mode === "round" ? (res.passes && res.passes.length ? `Pässe-Tour ab ${pp[0].name}: ${res.passes.map(passLabel).join(" · ")}` : `Rundtour ab ${pp[0].name}`) : `${pp[0].name} → ${pp[pp.length - 1].name}`,
+      id: "plan", name: planner.mode === "chain" && res.passes ? `Pässe: ${res.passes.map(passLabel).join(" · ")}` : planner.mode === "round" ? (res.passes && res.passes.length ? `${res.passes.some((id) => curvyEnds().some((c) => c.id === id)) ? "Kurventour" : "Pässe-Tour"} ab ${pp[0].name}: ${res.passes.map(passLabel).join(" · ")}` : `Rundtour ab ${pp[0].name}`) : `${pp[0].name} → ${pp[pp.length - 1].name}`,
       from: pp[0].name, to: pp[pp.length - 1].name, desc: "",
       coords, m, heights: false, raw: res, repeat: res.repeat != null ? res.repeat : P.repeatShare(res.coords),
       info: { region: "PLAN", pass: "", height: 0, winter: "", notes: [] }, region: "PLAN",
       waypoints: [],
     };
     r.time = { moto: speedProf(coords, m, VEH.moto).total, cabrio: speedProf(coords, m, VEH.cabrio).total };
+    if (planner.pause && planner.mode === "round") {
+      await ensurePois();
+      if (seq !== planner.seq) return;
+      r.pause = findPause(coords);
+      if (r.pause) r.pause.min = Math.max(15, pauseMin(planner.unit === "h" ? planner.val : r.time[state.vehicle] / 3600 + 0.5));
+    }
     planner.result = r;
     state.byId.plan = r;
     drawPlanEntities();
@@ -759,6 +974,7 @@
       r.time = { moto: speedProf(r.coords, r.m, VEH.moto).total, cabrio: speedProf(r.coords, r.m, VEH.cabrio).total };
       r.heights = true;
       r.info.height = Math.round(r.m.maxH);
+      if (r.pause) { const pz = findPause(r.coords); if (pz) r.pause = Object.assign(pz, { min: r.pause.min }); }
       r.waypoints = planWaypoints(r);
       renderResult();
       if (planner.navAfter) { planner.navAfter = false; startDrive([{ id: "plan", rev: false }], "nav", 0, true); }
@@ -784,6 +1000,7 @@
       const L = s[s.length - 1];
       out.push({ name: planner.points[0].name, km: L / 1000, lon: r.coords[r.coords.length - 1][0], lat: r.coords[r.coords.length - 1][1], h: r.coords[r.coords.length - 1][2] });
     }
+    if (r.pause) out.push({ name: `☕ Pause: ${r.pause.name}`, km: r.pause.km, lon: r.pause.lon, lat: r.pause.lat, h: 0 });
     // höchster Punkt
     const top = r.m.summitIndex;
     out.push({ name: `Höchster Punkt ${fmt(r.m.maxH)} m`, km: s[top] / 1000, lon: r.coords[top][0], lat: r.coords[top][1], h: r.coords[top][2] });
@@ -808,6 +1025,19 @@
     return out;
   }
 
+  /* Drei Strecken zur Auswahl (Rundtour) – wie «Round-Trip Routing» */
+  const VAR_COL = ["#ff6b1a", "#4aa8ff", "#3fcf8e"];
+  function variantChips() {
+    const vs = planner.variants;
+    if (planner.mode !== "round" || !vs || vs.length < 2) return "";
+    return `<div class="variants"><small>${vs.length} Strecken zur Auswahl – antippen zum Wechseln</small><div class="var-row">${vs.map((v, i) => {
+      if (v._t == null) v._t = estimateTime(v);
+      const names = v.passes && v.passes.length ? v.passes.map(passLabel).join(" · ") : "";
+      return `<button class="var${i === planner.variantIdx ? " on" : ""}" data-var="${i}" style="--vc:${VAR_COL[i % 3]}">
+        <b>${"ABC"[i] || i + 1}</b><span>${fmt(v.lengthKm)} km</span><span>${fmtTime(v._t)}</span><small>${fmt(v.curvPerKm)} °/km${names ? " · " + escapeHtml(names) : ""}</small></button>`;
+    }).join("")}</div></div>`;
+  }
+
   function renderResult() {
     const r = planner.result;
     const el = $("planResult");
@@ -818,6 +1048,7 @@
     const m = r.m;
     const badges = r.heights ? badgeHtml(r) : "";
     el.innerHTML = `<div class="result">
+      ${variantChips()}
       <h3>${escapeHtml(r.name)}</h3>
       <div class="ft">${PF_PROFILE_LABEL()} · ${r.heights ? m.verdict : "Höhenprofil wird geladen …"}</div>
       <div class="badges">${badges}</div>
@@ -829,6 +1060,8 @@
         <div><b>${r.heights ? fmt(m.climb) : "…"}</b>Hm ↑</div>
         <div><b>${r.heights ? "ca. " + fmt(m.maxGrade) + " %" : "…"}</b>max. Steigung</div>
       </div>
+      ${r.pause ? `<div class="pause-box"><span class="ic">☕</span><div><b>${escapeHtml(r.pause.name)}</b><small>${r.pause.cat}${r.pause.pass ? ` auf dem ${escapeHtml(r.pause.pass)}` : ""} · nach ${fmt(r.pause.km)} km (ca. ${fmtTime(r.time[state.vehicle] * r.pause.frac)}) · ${r.pause.min} min Pause · Gesamt ${fmtTime(r.time[state.vehicle] + r.pause.min * 60)}</small></div></div>` : ""}
+      ${r.raw && r.raw.gravelM > 50 ? `<div class="note">🪨 Enthält ca. ${fmt(Math.round(r.raw.gravelM / 50) * 50)} m Naturbelag (Schotter) – die einzige Verbindung dorthin, mit dem Töff gut fahrbar, langsam fahren.</div>` : ""}
       ${planner.mode === "round" && r.repeat > 0.3 ? `<div class="note">Teile der Strecke werden in beide Richtungen gefahren – in dieser Tallage gibt es wenige Rundwege.</div>` : ""}
       ${!r.heights ? `<div class="busy">Höhen werden aus dem Geländemodell geladen …</div>` : ""}
       <div class="acts">
@@ -837,7 +1070,7 @@
         <button class="btn" data-act="gpx">⬇ GPX</button>
         <button class="btn" data-act="save">⭐ Speichern</button>
         <button class="btn" data-act="share">🔗 Teilen</button>
-        ${planner.mode === "round" && planner.variants.length > 1 ? `<button class="btn" data-act="variant">↻ Andere Variante (${planner.variantIdx + 1}/${planner.variants.length})</button>` : `<button class="btn ghost" data-act="clear">Neu planen</button>`}
+        <button class="btn ghost" data-act="clear">Neu planen</button>
       </div>
       ${r.heights ? stayBox(routePlaces(r.coords, r.m).concat([r.from])) : ""}
     </div>`;
@@ -902,13 +1135,31 @@
       });
     }
     const r = planner.result;
+    if (r && r.pause) {
+      planner.ents.push(ents.add({
+        position: C.Cartesian3.fromDegrees(r.pause.lon, r.pause.lat),
+        point: { pixelSize: 14, color: C.Color.fromCssColorString("#ffcc33"), outlineColor: C.Color.WHITE, outlineWidth: 3, heightReference: C.HeightReference.CLAMP_TO_GROUND, disableDepthTestDistance: Number.POSITIVE_INFINITY },
+        label: { text: "☕ " + r.pause.name, font: "600 12px Inter, sans-serif", fillColor: C.Color.WHITE, outlineColor: C.Color.BLACK, outlineWidth: 3,
+          style: C.LabelStyle.FILL_AND_OUTLINE, pixelOffset: new C.Cartesian2(0, -20), heightReference: C.HeightReference.CLAMP_TO_GROUND, disableDepthTestDistance: Number.POSITIVE_INFINITY },
+      }));
+    }
     if (r && r.raw) {
       const flat = [];
       const step = Math.max(1, Math.floor(r.raw.coords.length / 3000));
       r.raw.coords.forEach((c, i) => { if (i % step === 0 || i === r.raw.coords.length - 1) flat.push(c[0], c[1]); });
       planner.ents.push(ents.add({
-        polyline: { positions: C.Cartesian3.fromDegreesArray(flat), width: 6, clampToGround: true, material: C.Color.fromCssColorString(planner.profile === "fast" ? "#4aa8ff" : "#ff6b1a").withAlpha(0.95) },
+        polyline: { positions: C.Cartesian3.fromDegreesArray(flat), width: 6, clampToGround: true, material: C.Color.fromCssColorString(planner.mode === "round" && planner.variants.length > 1 ? VAR_COL[planner.variantIdx % 3] : planner.profile === "fast" ? "#4aa8ff" : "#ff6b1a").withAlpha(0.95) },
       }));
+    }
+    if (r && planner.mode === "round" && planner.variants.length > 1) {
+      planner.variants.forEach((v, i) => {
+        if (i === planner.variantIdx) return;
+        const flat = [];
+        const st = Math.max(1, Math.floor(v.coords.length / 1500));
+        v.coords.forEach((c, k) => { if (k % st === 0 || k === v.coords.length - 1) flat.push(c[0], c[1]); });
+        planner.ents.push(ents.add({ polyline: { positions: C.Cartesian3.fromDegreesArray(flat), width: 3, clampToGround: true,
+          material: C.Color.fromCssColorString(VAR_COL[i % 3]).withAlpha(0.55) } }));
+      });
     }
     const show = currentTab === "planner" && !state.active;
     planner.ents.forEach((e) => (e.show = show));
@@ -978,6 +1229,8 @@
       d.vLim = vl;
     }
     d.townShown = null;
+    const pr = parts.length === 1 && parts[0].id === "plan" && !parts[0].rev && planner.result && planner.result.pause;
+    d.pause = pr ? { s: pr.km * 1000, name: pr.name } : null;
     d.s = Math.max(0, Math.min(startS || 0, d.length - 1));
     d.v = 0; d.playing = false; d.errors = 0; d.warned = new Set(); d.idx = 0; d.startTime = 0; d.elapsed = 0;
     state.active = d;
@@ -1562,6 +1815,11 @@
       else ts.className = "town-sign";
       if (town && state.drive === "nav") announce(`${town.name}. Tempo 50`, "town" + town.s0);
     }
+    if (d.pause && !d.pauseSaid && d.s > d.pause.s - 1200 && d.s < d.pause.s) {
+      d.pauseSaid = true;
+      toast(`☕ Pause in ${fmt(Math.max(100, Math.round((d.pause.s - d.s) / 100) * 100))} m: ${d.pause.name}`);
+      if (state.drive === "nav") announce(`Pause in einem Kilometer: ${d.pause.name}`, "pause");
+    }
     const overLimit = (state.drive === "nav" ? (d.gpsV || 0) * 3.6 : kmh) > limNow + 3;
     ls.classList.toggle("over", overLimit);
     if (overLimit && state.drive === "nav") announce(`Achtung, Höchstgeschwindigkeit ${limNow}`, "lim" + Math.floor(d.s / 500));
@@ -1721,7 +1979,22 @@
     $("profSeg").onclick = (e) => { const b = e.target.closest("button"); if (b) actions.setProfile(b.dataset.prof); };
     $("roundUnit").onclick = (e) => { const b = e.target.closest("button"); if (b) actions.setUnit(b.dataset.unit); };
     $("roundVal").oninput = (e) => actions.setVal(parseFloat(e.target.value));
+    $("dirSeg").onclick = (e) => { const b = e.target.closest("button"); if (b) setRoundOpt("dir", b.dataset.dir === "" ? null : +b.dataset.dir); };
+    $("onlyCH").onchange = (e) => setRoundOpt("onlyCH", e.target.checked);
+    $("pauseOn").onchange = (e) => setRoundOpt("pause", e.target.checked);
+    $("stichOn").onchange = (e) => setRoundOpt("stich", e.target.checked);
+    $("nearSuggest").onclick = (e) => {
+      if (e.target.closest("#nearLocate")) return locateForExplore(false);
+      const b = e.target.closest("[data-near]");
+      if (b) { planner.needRecompute = false; showTab("planner"); pickSuggestion(b.dataset.near); return; }
+      const c = e.target.closest("[data-classic]"); if (c) showDetail(c.dataset.classic, true);
+    };
+    // Standort schon freigegeben → Runden ab hier gleich in «Entdecken» zeigen (ohne Nachfrage)
+    if (navigator.permissions && navigator.geolocation) {
+      navigator.permissions.query({ name: "geolocation" }).then((st) => { if (st.state === "granted") locateForExplore(true); else drawNear(); }).catch(() => drawNear());
+    } else drawNear();
     $("roundSuggest").onclick = (e) => {
+      const st = e.target.closest("[data-step]"); if (st) return setSugH(planner.sugH + parseFloat(st.dataset.step));
       const b = e.target.closest("[data-sug]"); if (b) return pickSuggestion(b.dataset.sug);
       const c = e.target.closest("[data-classic]"); if (c) showDetail(c.dataset.classic, true);
     };
@@ -1752,7 +2025,11 @@
     $("planPoints").addEventListener("focusout", (e) => setTimeout(() => {
       if (!$("planPoints").contains(document.activeElement)) $("planPoints").querySelectorAll(".sugg").forEach((x) => x.remove());
     }, 200));
-    $("planResult").onclick = (e) => { const b = e.target.closest("[data-act]"); if (b && !b.disabled) resultAction(b.dataset.act); };
+    $("planResult").onclick = (e) => {
+      const v = e.target.closest("[data-var]");
+      if (v) return actions.selectVariant(+v.dataset.var);
+      const b = e.target.closest("[data-act]"); if (b && !b.disabled) resultAction(b.dataset.act);
+    };
     $("savedList").onclick = (e) => {
       const o = e.target.closest("[data-open]"), rm = e.target.closest("[data-rm]");
       const list = loadSaved();
@@ -1877,6 +2154,8 @@
       return;
     }
     renderRegions();
+    // Link-Parameter sofort lesen – bevor eigene Planungen (z. B. per Standort) die Adresszeile ändern
+    const q = new URLSearchParams(location.search);
     bindUi();
     flyHome(true);
     $("loading").classList.add("hidden");
@@ -1884,7 +2163,6 @@
     renderList();
     renderPlanner();
     // Link-Parameter
-    const q = new URLSearchParams(location.search);
     if (q.get("p")) {
       openPlan(q.get("p"));
     } else if (q.get("tour")) {
