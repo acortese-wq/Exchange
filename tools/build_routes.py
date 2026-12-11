@@ -356,7 +356,7 @@ def fix_structures(line, gmax=0.16):
     structures = []
     for a, b in groups:
         # erweitern, bis die Verbindungslinie fahrbar ist
-        for _ in range(60):
+        for _ in range(400):
             g = abs(h[b] - h[a]) / max(1.0, s[b] - s[a])
             if g <= gmax:
                 break

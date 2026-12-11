@@ -16,6 +16,7 @@
     moto: { label: "🏍 Kurvenparadies", color: "#ff6b1a" },
     cabrio: { label: "🚗 Cabrio-Genuss", color: "#4aa8ff" },
     panorama: { label: "🏞 Panorama", color: "#3fcf8e" },
+    transit: { label: "🛣 Zubringer", color: "#9aa7b8" },
   };
   const VEH = {
     moto: { cruise: 80 / 3.6, aLat: 3.0, eye: 1.45, chase: [9, 3.2], label: "Töff" },
@@ -50,10 +51,22 @@
       const zr = await fetch("data/zones.json");
       if (zr.ok && window.PFZones) state.zones = new window.PFZones.Zones(await zr.json());
     } catch (e) { console.warn("Ortsdaten nicht geladen", e); }
-    const res = await fetch("data/routes.json");
-    const data = await res.json();
-    for (const r of data.routes) {
-      const info = INFO.passes[r.id] || { region: "GR", pass: r.name, height: r.maxH, winter: "–", notes: [] };
+    const [data, tours] = await Promise.all([
+      fetch("data/routes.json").then((x) => x.json()),
+      fetch("data/tours.json").then((x) => (x.ok ? x.json() : { routes: [] })).catch(() => ({ routes: [] })),
+    ]);
+    // Klassiker und Auslandpässe: delta-kodierte Koordinaten auspacken
+    for (const r of tours.routes) {
+      const c = [];
+      let x = 0, y = 0, h = 0;
+      for (let i = 0; i < r.c.length; i += 3) { x += r.c[i]; y += r.c[i + 1]; h += r.c[i + 2]; c.push([x / 1e5, y / 1e5, h / 10]); }
+      r.coords = c;
+      delete r.c;
+    }
+    const sm = Object.fromEntries((INFO.summits || []).map((x) => [x.id, x]));
+    for (const r of data.routes.concat(tours.routes)) {
+      const info = INFO.passes[r.id] || (sm[r.id] && { region: sm[r.id].region, pass: sm[r.id].pass, height: sm[r.id].height, winter: sm[r.id].winter, notes: sm[r.id].notes })
+        || { region: r.tour ? "TOUR" : "GR", pass: r.name, height: r.maxH, winter: "–", notes: [] };
       r.info = info;
       r.region = info.region;
       r.m = M.analyze(r.coords);
@@ -408,7 +421,8 @@
       const t = r.coords[r.m.summitIndex];
       return { id: r.id, name: r.info.pass, region: r.region, height: r.info.height, lon: t[0], lat: t[1] };
     });
-    const ext = (INFO.summits || []).map((x) => ({ id: x.id, name: x.pass, region: x.region, height: x.height, lon: x.lon, lat: x.lat, info: x }));
+    const ids = new Set(own.map((x) => x.id));
+    const ext = (INFO.summits || []).filter((x) => !ids.has(x.id)).map((x) => ({ id: x.id, name: x.pass, region: x.region, height: x.height, lon: x.lon, lat: x.lat, info: x }));
     return (summitCache = own.concat(ext));
   }
   const passById = (id) => allSummits().find((x) => x.id === id);

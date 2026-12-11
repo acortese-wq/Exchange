@@ -9,6 +9,15 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, "../data/routes.jso
 const sandbox = { window: {} };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../js/passinfo.js"), "utf8"), sandbox);
 const INFO = sandbox.window.PFInfo;
+// Klassiker & Auslandpässe (data/tours.json, delta-kodiert) mitprüfen
+const tours = JSON.parse(fs.readFileSync(path.join(__dirname, "../data/tours.json"), "utf8")).routes;
+for (const r of tours) {
+  let x = 0, y = 0, h = 0;
+  r.coords = [];
+  for (let i = 0; i < r.c.length; i += 3) { x += r.c[i]; y += r.c[i + 1]; h += r.c[i + 2]; r.coords.push([x / 1e5, y / 1e5, h / 10]); }
+}
+data.routes.push(...tours);
+const SUMMIT = Object.fromEntries(INFO.summits.map((x) => [x.id, x]));
 
 test("Streckendaten: jede Route hat Geometrie mit Höhen und lückenlose Punkte", () => {
   assert.ok(data.routes.length >= 12, `nur ${data.routes.length} Routen`);
@@ -36,7 +45,7 @@ test("Streckendaten: Wegpunkte aufsteigend, Passhöhe stimmt mit Steckbrief übe
     const km = r.waypoints.map((w) => w.km);
     for (let i = 1; i < km.length; i++) assert.ok(km[i] >= km[i - 1], `${r.id}: Wegpunkte nicht aufsteigend`);
     assert.ok(Math.abs(km[km.length - 1] - r.lengthKm) < 0.5, `${r.id}: letzter Wegpunkt ≠ Länge`);
-    const info = INFO.passes[r.id];
+    const info = INFO.passes[r.id] || SUMMIT[r.id];
     assert.ok(info, `${r.id}: kein Pass-Steckbrief`);
     assert.ok(Math.abs(r.maxH - info.height) < 90, `${r.id}: Höchster Punkt ${r.maxH} m vs. Passhöhe ${info.height} m`);
   }
@@ -50,4 +59,18 @@ test("Einschätzung: jede Route hat mindestens ein Badge und einen Beschreibungs
   }
   const umbrail = M.analyze(data.routes.find((r) => r.id === "umbrail").coords);
   assert.ok(umbrail.hairpins >= 25, `Umbrail nur ${umbrail.hairpins} Kehren`); // real ~34
+  const stelvio = M.analyze(data.routes.find((r) => r.id === "stelvio").coords);
+  assert.ok(stelvio.hairpins >= 60, `Stelvio nur ${stelvio.hairpins} Kehren`); // real 48 + ~40
+});
+
+test("Klassiker: alle Rundtouren schliessen sich, kaum doppelte Strassen, Auslandpässe vorhanden", () => {
+  const P = require("../js/router.js");
+  const loops = tours.filter((r) => r.tour);
+  assert.ok(loops.length >= 12, `nur ${loops.length} Klassiker`);
+  for (const r of loops) {
+    const a = r.coords[0], b = r.coords[r.coords.length - 1];
+    assert.ok(M.segDist(a, b) < 300, `${r.id}: Start ≠ Ziel`);
+    assert.ok(P.repeatShare(r.coords) < 0.1, `${r.id}: ${Math.round(P.repeatShare(r.coords) * 100)} % doppelt`);
+  }
+  for (const id of ["stelvio", "gavia", "mortirolo", "silvretta", "reschen"]) assert.ok(tours.find((r) => r.id === id), `${id} fehlt`);
 });

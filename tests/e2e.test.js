@@ -43,7 +43,8 @@ test("App im Browser: Übersicht, Detail, Fahrt, Planen, GPX, Navigation ohne Fe
 
     // Übersicht: alle Strecken als Karten, Filter wirkt
     const total = await page.locator(".card").count();
-    const nRoutes = JSON.parse(fs.readFileSync(path.join(ROOT, "data/routes.json"))).routes.length;
+    const nRoutes = JSON.parse(fs.readFileSync(path.join(ROOT, "data/routes.json"))).routes.length
+      + JSON.parse(fs.readFileSync(path.join(ROOT, "data/tours.json"))).routes.length; // + Klassiker & Auslandpässe
     assert.equal(total, nRoutes);
     await page.click('#badgeFilter [data-badge="moto"]');
     const moto = await page.locator(".card").count();

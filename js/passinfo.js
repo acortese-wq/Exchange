@@ -30,6 +30,20 @@ window.PFInfo = {
     malbun: { region: "FL", pass: "Malbun", height: 1600, winter: "ganzjährig offen", notes: ["Kulmtunnel zwischen Triesenberg und Steg", "Steile Rampe ab Vaduz mit Kehren"] },
     runde_engadin: { region: "TOUR", pass: "Albula & Flüela", height: 2383, winter: "fahrbar ca. Juni – Oktober (Albula)", notes: ["Tagesrunde, ca. 4–5 Std. mit Pausen", "Tankstellen in Davos, Zernez, Bergün"] },
     runde_3paesse: { region: "TOUR", pass: "Grimsel, Furka, Susten", height: 2429, winter: "fahrbar ca. Juni – Oktober", notes: ["Klassiker der Zentralschweiz – am Wochenende viel Betrieb", "Am besten unter der Woche früh starten"] },
+    // Klassiker-Rundtouren (data/tours.json)
+    runde_stelvio: { region: "TOUR", pass: "Ofen · Umbrail · Stelvio · Reschen", height: 2757, winter: "fahrbar ca. Juni – Oktober (Umbrail, Stelvio)", notes: ["Drei Länder an einem Tag: Schweiz, Italien, Österreich", "Ca. 5–6 Std. reine Fahrzeit – früh starten, am Stelvio viel Betrieb", "Tanken günstig im Val Müstair und in Nauders"] },
+    runde_livigno: { region: "TOUR", pass: "Bernina · Forcola · Munt la Schera", height: 2328, winter: "fahrbar ca. Juni – Oktober (Forcola)", notes: ["Tunnel Munt la Schera: einspurig mit Ampel, Maut", "Livigno ist Zollfreigebiet – günstig tanken, Freimengen beachten"] },
+    runde_bormio: { region: "TOUR", pass: "Gavia · Mortirolo", height: 2621, winter: "fahrbar ca. Juni – September (Gavia)", notes: ["Mortirolo bis 18 % und sehr eng – nichts für Anfänger", "Gavia-Südrampe schmal, teils ohne Leitplanken"] },
+    runde_spluegen: { region: "TOUR", pass: "Splügen · Maloja · Julier", height: 2284, winter: "fahrbar ca. Juni – Oktober (Splügen)", notes: ["Via Mala-Schlucht: kurzer Halt lohnt sich", "Splügen-Südrampe mit engen Kehren und Galerien", "Ausweis mitnehmen (Grenze Italien)"] },
+    runde_gotthard: { region: "TOUR", pass: "Oberalp · Lukmanier · Gotthard", height: 2106, winter: "fahrbar ca. Juni – Oktober", notes: ["Auf Wunsch über die Tremola (Kopfsteinpflaster)", "Bleniotal und Leventina: Tessiner Grotti für die Pause"] },
+    runde_nufenen: { region: "TOUR", pass: "Furka · Nufenen · Gotthard", height: 2478, winter: "fahrbar ca. Juni – September", notes: ["Hotel Belvédère am Rhonegletscher (Furka)", "Kurz, aber drei hohe Pässe – ideal als Halbtagestour ab Andermatt"] },
+    runde_klausen: { region: "TOUR", pass: "Oberalp · Klausen", height: 2044, winter: "fahrbar ca. Juni – Oktober", notes: ["Lange Tagestour, ca. 6 Std. Fahrzeit", "Urnerboden: grösste Alp der Schweiz"] },
+    runde_silvretta: { region: "TOUR", pass: "Flüela · Silvretta", height: 2383, winter: "fahrbar ca. Juni – Oktober (Silvretta)", notes: ["Silvretta-Hochalpenstrasse: Maut", "Vier Länder inkl. Liechtenstein – Ausweis mitnehmen", "Sehr lange Runde – zwei Tage mit Übernachtung im Paznaun lohnen sich"] },
+    runde_arlberg: { region: "TOUR", pass: "Arlberg · Silvretta", height: 2032, winter: "fahrbar ca. Juni – Oktober (Silvretta)", notes: ["Silvretta-Hochalpenstrasse: Maut", "Alte Arlbergstrasse statt Tunnel"] },
+    runde_vorarlberg: { region: "TOUR", pass: "Furkajoch · Faschinajoch", height: 1761, winter: "fahrbar ca. Juni – Oktober (Furkajoch)", notes: ["Schmale Bergstrassen mit wenig Verkehr", "Kurze Anfahrt aus Liechtenstein oder dem Rheintal"] },
+    runde_albula_julier: { region: "TOUR", pass: "Albula · Julier", height: 2312, winter: "fahrbar ca. Juni – Oktober (Albula)", notes: ["Albula schmal und kurvig – Cars und Anhänger meiden ihn", "Bergün: Bahnmuseum und Viadukte"] },
+    runde_veltlin: { region: "TOUR", pass: "Bernina · Maloja", height: 2328, winter: "Bernina und Maloja ganzjährig offen", notes: ["Veltliner Weinberge und Comersee-Spitze", "Ausweis mitnehmen (Grenze Italien)"] },
+    runde_landwasser: { region: "TOUR", pass: "Lenzerheide · Wolfgang", height: 1631, winter: "ganzjährig fahrbar", notes: ["Landwasserviadukt bei Filisur (kurzer Abstecher)", "Ideal für den Feierabend oder als Einsteigerrunde"] },
   },
   // Pässe ohne eigene 3D-Strecke: als Zwischenziel, für «Pässe verbinden» und «Pässe sammeln» (Strassen Ausland: Overture Maps / OSM)
   summits: [

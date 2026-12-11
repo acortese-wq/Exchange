@@ -60,3 +60,12 @@ Messwerte sind aus Geodaten berechnet, Sperrzeiten sind Erfahrungswerte – vor 
 - **Strassennetz Ausland** (Comersee-Nord, Veltlin, Livigno, Bormio, Vinschgau, Vorarlberg, Paznaun): `tools/fetch_overture.py` lädt aus Overture Maps (ODbL, © OpenStreetMap-Mitwirkende) nur die nötigen Parquet-Blöcke; `build_network.py` verbindet sie an den Grenzübergängen mit swissTLM3D. Netz: 13'244 km.
 - **15 zusätzliche Pässe**: Stilfserjoch, Gavia, Mortirolo, Forcola di Livigno, Eira, Foscagno, Tonale, Aprica, Reschen, Silvretta, Arlberg, Flexen, Hochtannberg, Furkajoch, Faschinajoch.
 - Ortssuche findet auch Orte im Ausland (Chiavenna, Bormio, Livigno …).
+
+## Neu: Klassiker-Touren und Auslandpässe in 3D
+
+`data/tours.json` (gebaut mit `node tools/build_tours.js`) enthält 27 weitere Strecken mit Kehren-Zähler, Höhenprofil, Einschätzung und 3D-Fahrt:
+
+- **13 Klassiker-Rundtouren**: Dreiländer-Runde (Ofen · Umbrail · Stelvio · Reschen), Livigno-Runde, Gavia–Mortirolo, Splügen–Maloja–Julier, Gotthard-Runde (Oberalp · Lukmanier · Gotthard), Furka–Nufenen–Gotthard, Klausen–Oberalp, Silvretta–Flüela, Arlberg–Silvretta, Vorarlberger Jöcher, Albula–Julier, Bernina–Veltlin–Maloja, Landwasser–Prättigau.
+- **14 Auslandpässe**: Stilfserjoch, Gavia, Mortirolo, Forcola, Eira & Foscagno, Tonale, Aprica, Reschen, Silvretta, Arlberg, Flexen, Hochtannberg, Furkajoch, Faschinajoch.
+- Höhen direkt aus dem swisstopo-Gelände (quantized-mesh, `tools/terrain.py`) – dasselbe Gelände wie in der 3D-Ansicht, auch im Ausland (Abweichung zum Profildienst: Median 5 cm).
+- Neues Badge **🛣 Zubringer** für Strecken, die eher Verbindung als Erlebnis sind.

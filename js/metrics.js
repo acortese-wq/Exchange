@@ -180,6 +180,7 @@
     if (m.curvesPerKm >= 2.2 || m.hairpins >= 10) b.push("moto");
     if (m.maxGrade <= 12.5 && m.curvesPerKm < 3.4 && m.hairpins <= 20 && m.maxH >= 1400) b.push("cabrio");
     if (m.maxH >= 2000 || (m.climb >= 900 && m.maxH >= 1700)) b.push("panorama");
+    if (!b.length) b.push("transit"); // ehrlich: eher Verbindungsstrasse als Erlebnis
     return b;
   }
 

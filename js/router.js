@@ -465,7 +465,7 @@
         while (j < n && !bad[j] && s[j] - s[b] < 250) j++;
         if (j < n && bad[j]) b = j; else break;
       }
-      for (let k = 0; k < 60 && Math.abs(h[b] - h[a]) / Math.max(1, s[b] - s[a]) > gmax; k++) { a = Math.max(0, a - 1); b = Math.min(n - 1, b + 1); }
+      for (let k = 0; k < 400 && Math.abs(h[b] - h[a]) / Math.max(1, s[b] - s[a]) > gmax; k++) { a = Math.max(0, a - 1); b = Math.min(n - 1, b + 1); }
       let diff = 0;
       for (let k = a; k <= b; k++) {
         const nh = h[a] + ((h[b] - h[a]) * (s[k] - s[a])) / Math.max(1, s[b] - s[a]);
