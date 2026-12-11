@@ -31,4 +31,22 @@ window.PFInfo = {
     runde_engadin: { region: "TOUR", pass: "Albula & Flüela", height: 2383, winter: "fahrbar ca. Juni – Oktober (Albula)", notes: ["Tagesrunde, ca. 4–5 Std. mit Pausen", "Tankstellen in Davos, Zernez, Bergün"] },
     runde_3paesse: { region: "TOUR", pass: "Grimsel, Furka, Susten", height: 2429, winter: "fahrbar ca. Juni – Oktober", notes: ["Klassiker der Zentralschweiz – am Wochenende viel Betrieb", "Am besten unter der Woche früh starten"] },
   },
+  // Pässe ohne eigene 3D-Strecke: als Zwischenziel, für «Pässe verbinden» und «Pässe sammeln» (Strassen Ausland: Overture Maps / OSM)
+  summits: [
+    { id: "stelvio", region: "IT", pass: "Stilfserjoch (Stelvio)", height: 2757, lon: 10.4527, lat: 46.5286, winter: "Wintersperre ca. Nov – Mai/Juni", notes: ["48 nummerierte Kehren auf der Trafoier Seite, 40 nach Bormio", "Über den Umbrail direkt aus dem Val Müstair erreichbar"] },
+    { id: "gavia", region: "IT", pass: "Passo di Gavia", height: 2621, lon: 10.4875, lat: 46.3436, winter: "Wintersperre ca. Okt – Juni", notes: ["Südseite sehr schmal, teils ohne Leitplanken", "Bormio – Santa Caterina – Ponte di Legno"] },
+    { id: "mortirolo", region: "IT", pass: "Passo del Mortirolo", height: 1852, lon: 10.2997, lat: 46.2433, winter: "Wintersperre ca. Nov – April", notes: ["Sehr steil (bis 18 %) und schmal", "Legende aus dem Giro d'Italia"] },
+    { id: "forcola", region: "IT", pass: "Forcola di Livigno", height: 2315, lon: 10.0517, lat: 46.4383, winter: "Wintersperre ca. Nov – Mai", notes: ["Zollstelle – Verbindung Berninapass ↔ Livigno (zollfreies Tanken)"] },
+    { id: "eira", region: "IT", pass: "Passo d'Eira", height: 2208, lon: 10.1606, lat: 46.5367, winter: "meist ganzjährig offen", notes: ["Livigno – Trepalle, höchstes Dorf Italiens"] },
+    { id: "foscagno", region: "IT", pass: "Passo del Foscagno", height: 2291, lon: 10.2194, lat: 46.4925, winter: "meist ganzjährig offen", notes: ["Zollstelle Livigno – Bormio"] },
+    { id: "tonale", region: "IT", pass: "Passo del Tonale", height: 1883, lon: 10.5833, lat: 46.2583, winter: "ganzjährig offen", notes: ["Breite, schnelle Bögen – Lombardei / Trentino"] },
+    { id: "aprica", region: "IT", pass: "Passo dell'Aprica", height: 1176, lon: 10.15, lat: 46.153, winter: "ganzjährig offen", notes: ["Veltlin – Val Camonica, Anschluss Mortirolo"] },
+    { id: "reschen", region: "AT", pass: "Reschenpass", height: 1504, lon: 10.5194, lat: 46.8367, winter: "ganzjährig offen", notes: ["Reschensee mit Kirchturm im See", "Grenze Österreich / Südtirol"] },
+    { id: "silvretta", region: "AT", pass: "Silvretta-Hochalpenstrasse (Bielerhöhe)", height: 2032, lon: 10.0947, lat: 46.9183, winter: "Wintersperre ca. Nov – Mai/Juni", notes: ["Mautstrasse", "34 Kehren, Silvrettasee auf der Bielerhöhe"] },
+    { id: "arlberg", region: "AT", pass: "Arlbergpass", height: 1793, lon: 10.2108, lat: 47.1297, winter: "ganzjährig offen", notes: ["St. Anton – Stuben, Alternative zum Mauttunnel"] },
+    { id: "flexen", region: "AT", pass: "Flexenpass", height: 1773, lon: 10.165, lat: 47.155, winter: "ganzjährig offen (Galerien)", notes: ["Galerien in den Felsen, weiter nach Lech"] },
+    { id: "hochtannberg", region: "AT", pass: "Hochtannbergpass", height: 1679, lon: 10.0736, lat: 47.2611, winter: "meist ganzjährig offen", notes: ["Warth – Bregenzerwald"] },
+    { id: "furkajoch", region: "AT", pass: "Furkajoch", height: 1761, lon: 9.7444, lat: 47.2647, winter: "Wintersperre ca. Nov – Mai", notes: ["Rankweil – Damüls, schmale Bergstrasse"] },
+    { id: "faschina", region: "AT", pass: "Faschinajoch", height: 1486, lon: 9.9097, lat: 47.2639, winter: "ganzjährig offen", notes: ["Damüls – Grosses Walsertal"] },
+  ],
 };

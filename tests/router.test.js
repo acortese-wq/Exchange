@@ -94,3 +94,30 @@ test("Pässe sammeln: Rundtour ab Chur (≈190 km) fährt mindestens 2 Passhöhe
   assert.ok(best.lengthKm > 120 && best.lengthKm < 230, `${best.lengthKm} km`);
   assert.ok(best.repeat < 0.15, `Wiederholung ${best.repeat}`);
 });
+
+test("Pässe über die Grenze verbinden: Maloja → Splügen via Chiavenna (IT), Stelvio → Gavia", () => {
+  const routes = require("../data/routes.json").routes;
+  const top = (id) => { const r = routes.find((x) => x.id === id); let b = 0; r.coords.forEach((c, i) => { if (c[2] > r.coords[b][2]) b = i; }); return [r.coords[b][0], r.coords[b][1]]; };
+  const ms = net.route([top("maloja"), top("spluegen")], "curvy");
+  assert.ok(ms.lengthKm > 50 && ms.lengthKm < 75, `Maloja–Splügen ${ms.lengthKm} km`);
+  // führt durch Chiavenna
+  assert.ok(ms.coords.some((c) => Math.abs(c[0] - 9.40) < 0.02 && Math.abs(c[1] - 46.32) < 0.015), "nicht über Chiavenna");
+  const sg = net.route([[10.4527, 46.5286], [10.4875, 46.3436]], "fast");
+  assert.ok(sg.lengthKm > 35 && sg.lengthKm < 60, `Stelvio–Gavia ${sg.lengthKm} km`);
+});
+
+test("Pässe verbinden: beste Reihenfolge und Rundtour ohne doppelte Strassen", () => {
+  global.window = global.window || {};
+  require("../js/passinfo.js");
+  const S = Object.fromEntries(window.PFInfo.summits.map((x) => [x.id, x]));
+  const start = { lon: 9.838, lat: 46.498 }; // St. Moritz
+  const passes = [S.gavia, S.stelvio, S.forcola, S.foscagno];
+  const ord = P.orderPasses(start, passes, true).map((x) => x.id);
+  assert.strictEqual(ord.length, 4);
+  // Forcola liegt am nächsten bei St. Moritz → zuerst oder zuletzt
+  assert.ok(ord[0] === "forcola" || ord[3] === "forcola", ord.join(","));
+  const pts = [start].concat(P.orderPasses(start, passes, true), [start]).map((p) => [p.lon, p.lat]);
+  const r = net.route(pts, "curvy", { avoidRepeat: true, repeatFactor: 4 });
+  assert.ok(r && r.lengthKm > 150 && r.lengthKm < 330, `${r && r.lengthKm} km`);
+  assert.ok(P.repeatShare(r.coords) < 0.25, `Wiederholung ${P.repeatShare(r.coords)}`);
+});

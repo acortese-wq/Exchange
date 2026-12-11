@@ -183,6 +183,52 @@ def main():
             deg[key(line[-1])] += 1
             for c in line[1:-1]:
                 deg[key(c)] += 2
+    # ---- Ausland (Overture Maps / OSM): Italien, Österreich – siehe tools/fetch_overture.py
+    ov_file = os.path.join(B.CACHE_DIR, "overture_roads.json")
+    n_tlm = len(segs)
+    if os.path.exists(ov_file):
+        with open(ov_file) as f:
+            ov = json.load(f)["roads"]
+        for r in ov:
+            line = r["c"]
+            if len(line) < 2:
+                continue
+            segs.append((line, r["k"], r["n"]))
+            for c in line:
+                deg.setdefault(key(c), 0)
+            deg[key(line[0])] += 1
+            deg[key(line[-1])] += 1
+            for c in line[1:-1]:
+                deg[key(c)] += 2
+        # Grenzübergänge: lose Enden der einen Quelle mit dem nächsten Punkt der anderen verbinden
+        from shapely.strtree import STRtree
+        def grid_index(seg_range):
+            pts, src = [], []
+            for si in seg_range:
+                for c in segs[si][0]:
+                    pts.append(Point(c))
+                    src.append(c)
+            return STRtree(pts), pts, src
+        t_tlm = grid_index(range(n_tlm))
+        t_ov = grid_index(range(n_tlm, len(segs)))
+        links = 0
+        for rng, (tree, pts, src) in ((range(n_tlm), t_ov), (range(n_tlm, len(segs)), t_tlm)):
+            for si in rng:
+                line, cls, name = segs[si]
+                for end in (line[0], line[-1]):
+                    if deg[key(end)] != 1:
+                        continue
+                    j = tree.nearest(Point(end))
+                    c = src[j]
+                    dm = B.dist(end, c)
+                    if 0.05 < dm < 80:
+                        segs.append(([end, c], cls, name))
+                        deg[key(end)] += 1
+                        deg[key(c)] += 1
+                        links += 1
+                    elif dm <= 0.05:
+                        pass
+        print(f"{len(segs) - n_tlm - links} Auslandsabschnitte, {links} Grenzverbindungen")
     # Knoten = Punkte mit Grad != 2 oder Klassen-/Namenswechsel → wir teilen an allen Kreuzungen
     node_keys = {k for k, d in deg.items() if d != 2}
     # Kanten aus den Segmenten bilden, an Kreuzungen aufteilen
@@ -245,7 +291,9 @@ def main():
         ln = simplify(ln)
         L = sum(B.dist(a, b) for a, b in zip(ln, ln[1:]))
         if L < 1:
-            continue
+            if nodes[key(ln[0])] == nodes[key(ln[-1])]:
+                continue
+            L = 1.0  # Mini-Verbindungsstück (z. B. Klassenwechsel) – nötig für den Zusammenhang
         total += L
         ni = names.setdefault(name, len(names))
         # Zwischenpunkte delta-kodiert (1e-5 Grad ≈ 1 m)
@@ -261,7 +309,7 @@ def main():
         node_arr[2 * i] = round(k[0] * 1e5)
         node_arr[2 * i + 1] = round(k[1] * 1e5)
     data = {
-        "source": "swissTLM3D © swisstopo", "generated": time.strftime("%Y-%m-%d"),
+        "source": "swissTLM3D © swisstopo; Ausland: Overture Maps (ODbL, © OpenStreetMap-Mitwirkende)", "generated": time.strftime("%Y-%m-%d"),
         "format": "nodes: [x,y]*1e5; edges: [a, b, klasse(0 Autobahn,1 Haupt,2 Verbindung,3 Neben), länge m, kurvigkeit °, name, deltas*1e5]",
         "names": [n for n, _ in sorted(names.items(), key=lambda x: x[1])],
         "nodes": node_arr, "edges": out_edges,

@@ -22,7 +22,7 @@ function serve() {
   });
 }
 
-test("App im Browser: Übersicht, Detail, Fahrt, Planen, GPX, Navigation ohne Fehler", { timeout: 240000 }, async () => {
+test("App im Browser: Übersicht, Detail, Fahrt, Planen, GPX, Navigation ohne Fehler", { timeout: 480000 }, async () => {
   const { chromium } = require("playwright");
   const srv = await serve();
   const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
@@ -115,7 +115,7 @@ test("App im Browser: Übersicht, Detail, Fahrt, Planen, GPX, Navigation ohne Fe
   }
 });
 
-test("Handy-Layout: Bottom-Sheet und Tab-Leiste bedienbar", { timeout: 180000 }, async () => {
+test("Handy-Layout: Bottom-Sheet und Tab-Leiste bedienbar, Pässe verbinden", { timeout: 300000 }, async () => {
   const { chromium, devices } = require("playwright");
   const srv = await serve();
   const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
@@ -146,6 +146,18 @@ test("Handy-Layout: Bottom-Sheet und Tab-Leiste bedienbar", { timeout: 180000 },
     await page.click("#grabber"); await page.click("#grabber"); // → klein
     await page.mouse.click(vp.width / 2, vp.height * 0.5);
     await page.waitForFunction(() => window.__pf.planner.points.length === 1, null, { timeout: 30000 });
+    // Pässe verbinden: Start St. Moritz, Maloja + Splügen (über Italien) – Reihenfolge automatisch
+    await page.evaluate(() => {
+      const a = window.__pf.actions;
+      a.setMode("chain");
+      a.setPoint(0, { lon: 9.838, lat: 46.498, name: "St. Moritz" });
+      a.toggleChain("spluegen"); a.toggleChain("maloja");
+    });
+    await page.waitForFunction(() => { const r = window.__pf.planner.result; return r && /^Pässe:/.test(r.name); }, null, { timeout: 60000 });
+    const res = await page.evaluate(() => ({ name: window.__pf.planner.result.name, km: window.__pf.planner.result.m.lengthKm, chips: document.querySelectorAll("#chainList .chip.on").length }));
+    assert.strictEqual(res.chips, 2);
+    assert.match(res.name, /Malojapass · Splügenpass|Splügenpass · Malojapass/);
+    assert.ok(res.km > 120 && res.km < 260, `${res.km} km`);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

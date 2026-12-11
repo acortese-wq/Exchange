@@ -59,6 +59,7 @@
       <div class="seg big" id="planMode">
         <button data-mode="ab" class="active">A → B</button>
         <button data-mode="round">Rundtour</button>
+        <button data-mode="chain">🔗 Pässe</button>
       </div>
       <div id="planPoints" class="points"></div>
       <div class="row-actions" id="abActions">
@@ -66,6 +67,11 @@
         <button class="btn small" id="addPass">⛰ Über einen Pass</button>
       </div>
       <div id="passPicker" class="pass-picker hidden"></div>
+      <div id="chainOpts" class="chain-opts hidden">
+        <p class="hint" id="chainInfo"></p>
+        <div id="chainList"></div>
+        <label class="toggle-row"><input type="checkbox" id="chainRound" checked><span>↻ Zurück zum Start</span><small>als Rundtour – sonst endet die Fahrt beim letzten Pass</small></label>
+      </div>
       <div id="roundOpts" class="round-opts hidden">
         <div class="seg" id="roundUnit"><button data-unit="km" class="active">Distanz</button><button data-unit="h">Fahrzeit</button></div>
         <label class="range"><input type="range" id="roundVal" min="40" max="400" step="10" value="150"><b id="roundLbl">150 km</b></label>
@@ -95,7 +101,7 @@
 
     <footer class="side-foot">
       <span>Urheber: Alessandro Cortese</span>
-      <span>Geodaten © swisstopo · Satellitenbild ausserhalb CH: Sentinel-2 cloudless by EOX</span>
+      <span>Geodaten © swisstopo · Satellitenbild ausserhalb CH: Sentinel-2 cloudless by EOX · Strassen Ausland: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>-Mitwirkende (ODbL) via Overture Maps</span>
     </footer>
   </aside>
   <button id="sideOpen" class="side-open hidden" title="Seitenleiste öffnen">☰ Pässe</button>

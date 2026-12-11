@@ -144,7 +144,7 @@
       let cost = (L / 1000 / v) * 3600;
       cost *= P.cls[c];
       if (P.curvy) cost *= Math.max(P.min, 1 - P.curvy * Math.min(1, curvPerKm / 350));
-      if (penalty && penalty.has(i)) cost *= 20; // nie zweimal dieselbe Strasse, wenn es eine Alternative gibt
+      if (penalty && penalty.has(i)) cost *= penalty.factor || 20; // möglichst nie zweimal dieselbe Strasse
       return cost;
     }
 
@@ -276,6 +276,7 @@
       if (snaps.some((x) => !x)) return null;
       const coords = [];
       const penalty = opts.avoidRepeat ? new Set() : null;
+      if (penalty) penalty.factor = opts.repeatFactor || 20;
       const legs = [];
       let cost = 0;
       for (let i = 0; i < snaps.length - 1; i++) {
@@ -510,7 +511,58 @@
     return plan;
   }
 
-  const api = { Network, PROFILES, SPEED, dist, resample, fixStructures, toGPX, encodePlan, decodePlan, repeatShare };
+  /**
+   * Beste Reihenfolge, um mehrere Pässe zu verbinden (Luftlinie als Schätzung).
+   * start: {lon, lat} oder null (dann beginnt die Kette beim ersten Pass, Reihenfolge frei)
+   * round: zurück zum Start. Bis 8 Pässe exakt (alle Reihenfolgen), sonst Nächster-Nachbar + 2-opt.
+   */
+  function orderPasses(start, passes, round) {
+    const n = passes.length;
+    if (n <= 1) return passes.slice();
+    const d = (a, b) => dist(a.lon, a.lat, b.lon, b.lat);
+    const cost = (ord) => {
+      let c = 0;
+      let prev = start;
+      for (const i of ord) { if (prev) c += d(prev, passes[i]); prev = passes[i]; }
+      if (round && start) c += d(prev, start);
+      return c;
+    };
+    let best = null, bestC = Infinity;
+    if (n <= 8) {
+      const perm = (arr, k) => {
+        if (k === arr.length) { const c = cost(arr); if (c < bestC) { bestC = c; best = arr.slice(); } return; }
+        for (let i = k; i < arr.length; i++) {
+          [arr[k], arr[i]] = [arr[i], arr[k]];
+          perm(arr, k + 1);
+          [arr[k], arr[i]] = [arr[i], arr[k]];
+        }
+      };
+      perm([...Array(n).keys()], 0);
+    } else {
+      const left = new Set(passes.keys());
+      let cur = start || passes[0];
+      best = [];
+      if (!start) { best.push(0); left.delete(0); }
+      while (left.size) {
+        let bi = -1, bd = Infinity;
+        for (const i of left) { const x = d(cur, passes[i]); if (x < bd) { bd = x; bi = i; } }
+        best.push(bi); left.delete(bi); cur = passes[bi];
+      }
+      let improved = true;
+      bestC = cost(best);
+      while (improved) {
+        improved = false;
+        for (let i = 0; i < n - 1; i++) for (let j = i + 1; j < n; j++) {
+          const t = best.slice(0, i).concat(best.slice(i, j + 1).reverse(), best.slice(j + 1));
+          const c = cost(t);
+          if (c < bestC - 1) { best = t; bestC = c; improved = true; }
+        }
+      }
+    }
+    return best.map((i) => passes[i]);
+  }
+
+  const api = { Network, PROFILES, SPEED, dist, resample, fixStructures, toGPX, encodePlan, decodePlan, repeatShare, orderPasses };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.PFRouter = api;
 })(typeof window !== "undefined" ? window : globalThis);

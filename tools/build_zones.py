@@ -134,6 +134,34 @@ def main():
                     weight[k]["__ort"] = (nm, dd)
                 break
     labels = [w["__ort"][0] if "__ort" in w else lab for w, lab in zip(weight, labels)]
+    # ---- Ausland (Italien/Österreich): Siedlungen aus Overture-Wohnstrassen + Ortsnamen
+    ov_r = os.path.join(B.CACHE_DIR, "overture_roads.json")
+    ov_t = os.path.join(B.CACHE_DIR, "overture_towns.json")
+    if os.path.exists(ov_r) and os.path.exists(ov_t):
+        from shapely.geometry import LineString as _LS, Point as _Pt
+        with open(ov_r) as f:
+            roads = json.load(f)["roads"]
+        with open(ov_t) as f:
+            towns = json.load(f)["towns"]
+        lines = [_LS(r["c"]) for r in roads if len(r["c"]) > 1 and (r.get("cl") == "residential" or (r.get("v") and r["v"] <= 50))]
+        geo = unary_union([ln.buffer(0.0007) for ln in lines]).buffer(-0.00035)
+        geo = geo.simplify(0.00008)
+        ab = [g for g in getattr(geo, "geoms", [geo]) if g.area > 4e-6]
+        n0 = len(polys)
+        for g in ab:
+            c = g.centroid
+            best, bd = "", 1e9
+            for t in towns:
+                dd = ((t["x"] - c.x) * 0.69) ** 2 + (t["y"] - c.y) ** 2
+                if g.contains(_Pt(t["x"], t["y"])):
+                    dd *= 0.01  # Ortspunkt liegt in der Fläche
+                if dd < bd and t["n"]:
+                    best, bd = t["n"], dd
+            if bd > 0.03 ** 2:
+                best = ""
+            polys.append(g)
+            labels.append(best)
+        print(f"{len(polys) - n0} Siedlungsflächen im Ausland")
     out = []
     for p in polys:
         rings = [p.exterior] + list(p.interiors)

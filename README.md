@@ -53,3 +53,10 @@ Messwerte sind aus Geodaten berechnet, Sperrzeiten sind Erfahrungswerte – vor 
 - **Kamera-Rig** nach dem Prinzip von railjourneys.app: Zielpunkt + Kugelkoordinaten werden exponentiell geglättet (statt Augenposition), max. 40°/s Schwenk, mind. 6 m über Gelände.
 - **Realistische Fahrzeuge**: `models/moto.glb` und `models/cabrio.glb` (CC0/CC BY) ablegen – siehe `models/README.md`.
 - **Partnerlinks** (Booking.com, GetYourGuide, Vermietung, Ausrüstung, bezahlte Bikerhotel-Einträge): IDs in `js/partners.js` eintragen.
+
+## Neu: Pässe verbinden – auch über Italien und Österreich
+
+- **Planen → 🔗 Pässe**: Pässe antippen; die App wählt die beste Reihenfolge (bis 8 Pässe exakt) und berechnet alle Verbindungsstrecken, auf Wunsch als Rundtour zurück zum Start. Doppelt befahrene Strassen werden gemieden (Faktor 4: nur wenn die Alternative nicht unverhältnismässig länger ist).
+- **Strassennetz Ausland** (Comersee-Nord, Veltlin, Livigno, Bormio, Vinschgau, Vorarlberg, Paznaun): `tools/fetch_overture.py` lädt aus Overture Maps (ODbL, © OpenStreetMap-Mitwirkende) nur die nötigen Parquet-Blöcke; `build_network.py` verbindet sie an den Grenzübergängen mit swissTLM3D. Netz: 13'244 km.
+- **15 zusätzliche Pässe**: Stilfserjoch, Gavia, Mortirolo, Forcola di Livigno, Eira, Foscagno, Tonale, Aprica, Reschen, Silvretta, Arlberg, Flexen, Hochtannberg, Furkajoch, Faschinajoch.
+- Ortssuche findet auch Orte im Ausland (Chiavenna, Bormio, Livigno …).
