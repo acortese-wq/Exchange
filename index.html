@@ -60,9 +60,11 @@
       <h2 class="large-title">Planen</h2>
       <div class="seg big" id="planMode">
         <button data-mode="round" class="active">Rundtour</button>
+        <button data-mode="ziel">🎯 Ziel</button>
         <button data-mode="ab">A → B</button>
         <button data-mode="chain">🔗 Pässe</button>
       </div>
+      <p class="mode-hint" id="modeHint"></p>
       <div id="planPoints" class="points"></div>
       <div class="row-actions" id="abActions">
         <button class="btn small" id="addVia">＋ Zwischenziel</button>
@@ -74,22 +76,36 @@
         <div id="chainList"></div>
         <label class="toggle-row"><input type="checkbox" id="chainRound" checked><span>↻ Zurück zum Start</span><small>als Rundtour – sonst endet die Fahrt beim letzten Pass</small></label>
       </div>
+      <div id="zielOpts" class="ziel-opts hidden">
+        <div class="via-group"><small>➡️ Hinweg über</small><div class="pass-picker" id="hinList"></div></div>
+        <div class="via-group"><small>⬅️ Rückweg über</small><div class="pass-picker" id="backList"></div></div>
+      </div>
       <div id="roundOpts" class="round-opts hidden">
         <div class="seg" id="roundUnit"><button data-unit="km" class="active">Distanz</button><button data-unit="h">Fahrzeit</button></div>
         <label class="range"><input type="range" id="roundVal" min="40" max="400" step="10" value="150"><b id="roundLbl">150 km</b></label>
-        <label class="toggle-row"><input type="checkbox" id="stichOn"><span>🌀 Kurvige Stichstrassen</span><small>Arosa, Safiental, Vals, Avers, Samnaun, Soglio … auch Sackgassen – hoch und wieder runter, maximal Kurven pro km</small></label>
-        <label class="toggle-row"><input type="checkbox" id="passCollect"><span>⛰ Pässe sammeln</span><small>möglichst viele Passhöhen in der verfügbaren Zeit – auch Klausen, Susten, Nufenen, Lukmanier …</small></label>
-        <div class="dir-row"><span>🧭 Richtung</span>
-          <div class="seg small" id="dirSeg"><button data-dir="" class="active">egal</button><button data-dir="0">N</button><button data-dir="90">O</button><button data-dir="180">S</button><button data-dir="270">W</button></div></div>
-        <label class="toggle-row"><input type="checkbox" id="onlyCH"><span>🇨🇭 Ohne Grenzübertritt</span><small>nur Schweiz und Liechtenstein – kein Zoll, kein Ausweis, keine Vignette im Ausland</small></label>
-        <label class="toggle-row"><input type="checkbox" id="pauseOn"><span>☕ Pausenstopp einplanen</span><small>Passrestaurant, Hospiz, Café oder Gasthaus etwa zur Halbzeit – 15 bis 30 min sind in der Zeit eingerechnet</small></label>
       </div>
-      <h3 class="sub-h">Fahrstil</h3>
-      <div class="seg big" id="profSeg">
-        <button data-prof="fast">Schnellste</button>
-        <button data-prof="curvy" class="active">Kurvig</button>
-        <button data-prof="extra">Extra kurvig</button>
+      <div id="stichBox" class="stich-box hidden">
+        <div class="via-group"><small>🌀 Stichstrassen – hoch und wieder runter</small><div class="pass-picker" id="stichList"></div></div>
       </div>
+      <details id="moreOpts" class="more-opts">
+        <summary><span>⚙️ Optionen</span><small id="optSum">Kurvig</small></summary>
+        <h3 class="sub-h">Fahrstil</h3>
+        <div class="seg big" id="profSeg">
+          <button data-prof="fast">Schnellste</button>
+          <button data-prof="curvy" class="active">Kurvig</button>
+          <button data-prof="extra">Extra kurvig</button>
+        </div>
+        <div class="round-only">
+          <label class="toggle-row"><input type="checkbox" id="stichOn"><span>🌀 Kurvige Stichstrassen automatisch</span><small>Arosa, Safiental, Vals, Avers, Samnaun, Soglio … auch Sackgassen – maximal Kurven pro km</small></label>
+          <label class="toggle-row"><input type="checkbox" id="passCollect"><span>⛰ Pässe sammeln</span><small>möglichst viele Passhöhen in der verfügbaren Zeit</small></label>
+          <div class="dir-row"><span>🧭 Richtung</span>
+            <div class="seg small" id="dirSeg"><button data-dir="" class="active">egal</button><button data-dir="0">N</button><button data-dir="90">O</button><button data-dir="180">S</button><button data-dir="270">W</button></div></div>
+        </div>
+        <div class="loop-only">
+          <label class="toggle-row"><input type="checkbox" id="onlyCH"><span>🇨🇭 Ohne Grenzübertritt</span><small>nur Schweiz und Liechtenstein – kein Zoll, kein Ausweis</small></label>
+          <label class="toggle-row"><input type="checkbox" id="pauseOn"><span>☕ Pausenstopp einplanen</span><small>Passrestaurant, Hospiz, Café oder Gasthaus etwa zur Halbzeit – 15 bis 30 min eingerechnet</small></label>
+        </div>
+      </details>
       <p class="hint" id="planHint">Tippe auf die Karte oder suche einen Ort, um den Start zu setzen.</p>
       <div id="roundSuggest"></div>
       <div id="planResult"></div>
@@ -128,7 +144,8 @@
     </div>
     <button id="exitDrive" class="icon-btn" title="Fahrt beenden (Esc)">✕</button>
   </div>
-  <div class="layer-bar">
+  <div class="layer-bar" id="layerBar">
+    <button id="layerToggle" class="icon-btn layer-toggle" title="Kartenebenen" aria-label="Kartenebenen">🗂</button>
     <label><input type="checkbox" id="lyrBuildings" checked> Gebäude</label>
     <label><input type="checkbox" id="lyrTrees"> Bäume</label>
     <label><input type="checkbox" id="lyrLine" checked> Route</label>

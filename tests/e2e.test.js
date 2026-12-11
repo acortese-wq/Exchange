@@ -243,3 +243,59 @@ test("Standort freigegeben: Runden in «Entdecken», Pause, Richtung, ohne Grenz
     srv.close();
   }
 });
+
+test("Ziel-Runde (Tamins ⇄ Poschiavo, hin Julier, zurück Splügen) und gewählte Stichstrassen ab Chur", { timeout: 360000 }, async () => {
+  const { chromium, devices } = require("playwright");
+  const srv = await serve();
+  const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
+  const errors = [];
+  try {
+    const ctx = await browser.newContext({ ...devices["iPhone SE"] });
+    const page = await ctx.newPage();
+    page.on("pageerror", (e) => errors.push(e.message));
+    if (process.env.CESIUM_DIR) {
+      await page.route(/cdn\.jsdelivr\.net\/npm\/cesium@[^/]+\/Build\/Cesium\/(.*)/, (route) => {
+        const rel = route.request().url().replace(/.*\/Build\/Cesium\//, "").split("?")[0];
+        const f = path.join(process.env.CESIUM_DIR, rel);
+        return fs.existsSync(f) ? route.fulfill({ path: f }) : route.fulfill({ status: 404 });
+      });
+    }
+    await page.goto(`http://localhost:${srv.address().port}/`);
+    await page.waitForFunction(() => window.__pf && document.querySelectorAll(".card").length > 0, null, { timeout: 120000 });
+    // Handy: Eingabefelder ≥ 16 px (kein Auto-Zoom), Ebenen-Leiste eingeklappt
+    await page.click('.tab[data-tab="planner"]');
+    const fs16 = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector("#planPoints input")).fontSize));
+    assert.ok(fs16 >= 16, `Schrift ${fs16}px`);
+    assert.ok(!(await page.isVisible('label:has(#lyrTrees)')), "Ebenen-Leiste sollte eingeklappt sein");
+    // Ziel-Runde
+    await page.click('#planMode [data-mode="ziel"]');
+    await page.evaluate(() => {
+      const a = window.__pf.actions;
+      a.setPoint(0, { lon: 9.3995, lat: 46.8236, name: "Tamins" });
+      a.setPoint(1, { lon: 10.0597, lat: 46.3247, name: "Poschiavo" });
+    });
+    await page.waitForFunction(() => document.querySelector('#hinList [data-hin="julier"]') && document.querySelector('#backList [data-back="spluegen"]'), null, { timeout: 60000 });
+    await page.click('#hinList [data-hin="julier"]');
+    await page.click('#backList [data-back="spluegen"]');
+    await page.waitForFunction(() => { const p = window.__pf.planner; return p.result && p.hin[0] === "julier" && p.back[0] === "spluegen" && /Ziel-Runde/.test(p.result.name) && p.result.viaText && /Splügen/.test(p.result.viaText); }, null, { timeout: 90000 });
+    const z = await page.evaluate(() => { const r = window.__pf.planner.result; return { km: r.m.lengthKm, via: r.viaText, rep: r.repeat }; });
+    assert.match(z.via, /➡️[^⬅]*Julier/);
+    assert.match(z.via, /⬅️.*Splügen/);
+    assert.ok(z.km > 250 && z.km < 360, `${z.km} km`);
+    assert.ok(z.rep < 0.08, `Wiederholung ${z.rep}`);
+    // Stichstrassen ab Chur: Arosa, Tschiertschen, Brambrüesch
+    await page.click('#planMode [data-mode="round"]');
+    await page.evaluate(() => window.__pf.actions.setPoint(0, { lon: 9.532, lat: 46.849, name: "Chur" }));
+    await page.waitForFunction(() => document.querySelector('#stichList [data-stich="brambrueesch"]'), null, { timeout: 30000 });
+    for (const id of ["arosa", "tschiertschen", "brambrueesch"]) await page.click(`#stichList [data-stich="${id}"]`);
+    await page.waitForFunction(() => { const r = window.__pf.planner.result; return r && /^Stich-Tour ab Chur/.test(r.name) && r.raw.passes.length === 3; }, null, { timeout: 90000 });
+    const st = await page.evaluate(() => { const r = window.__pf.planner.result; return { name: r.name, km: r.m.lengthKm, cpk: r.raw.curvPerKm }; });
+    assert.match(st.name, /Arosa/); assert.match(st.name, /Tschiertschen/); assert.match(st.name, /Brambrüesch/);
+    assert.ok(st.km > 60 && st.km < 140, `${st.km} km`);
+    assert.ok(st.cpk > 350, `Kurvigkeit ${st.cpk}`);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+    srv.close();
+  }
+});

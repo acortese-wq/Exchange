@@ -416,6 +416,7 @@
   };
   state.planner = planner;
   planner.chain = []; planner.chainRound = true;
+  planner.hin = []; planner.back = []; planner.stichSel = []; // Ziel-Runde: hin/zurück über …; gewählte Stichstrassen
 
   /* Alle Passhöhen: eigene 3D-Strecken + Pässe im Ausland (passinfo.js) */
   let summitCache = null;
@@ -448,15 +449,17 @@
 
   /* Aktionen («Store»): jede Änderung läuft hierüber und löst die Neuberechnung aus */
   const actions = {
-    setMode(m) { planner.mode = m; if (m !== "ab") planner.points = planner.points.slice(0, 1); renderPlanner(); recompute(); },
+    setMode(m) { planner.mode = m; if (m !== "ab") planner.points = planner.points.slice(0, m === "ziel" ? 2 : 1); renderPlanner(); recompute(); },
     setProfile(p) { planner.profile = p; renderPlanner(); recompute(); },
     setUnit(u) { planner.suggestKey = null; planner.unit = u; planner.val = u === "km" ? 150 : 3; renderPlanner(); recompute(); },
     setVal(v) { planner.suggestKey = null; planner.val = v; renderPlanner(); recompute(true); },
-    setPoint(i, p) { planner.points[i] = p; renderPlanner(); recompute(); },
+    setPoint(i, p) { planner.points[i] = p; planner.reveal = true; renderPlanner(); recompute(); },
     addPoint(p) {
-      if (planner.mode !== "ab") planner.points = [p];
+      if (planner.mode === "ziel") { if (planner.points.length < 2) planner.points.push(p); else planner.points[1] = p; }
+      else if (planner.mode !== "ab") planner.points = [p];
       else if (planner.points.length < 2) planner.points.push(p);
       else planner.points.push(p); // neues Ziel, bisheriges wird Zwischenziel
+      planner.reveal = true;
       renderPlanner(); recompute();
     },
     insertVia(p) {
@@ -474,6 +477,16 @@
     toggleChain(id) {
       const i = planner.chain.indexOf(id);
       if (i >= 0) planner.chain.splice(i, 1); else planner.chain.push(id);
+      renderPlanner(); recompute(true);
+    },
+    toggleVia(list, id) {
+      const L = planner[list];
+      if (!id) { L.length = 0; renderPlanner(); recompute(true); return; } // «automatisch»
+      const i = L.indexOf(id);
+      if (i >= 0) L.splice(i, 1); else { L.push(id); if (list !== "stichSel" && L.length > 2) L.shift(); }
+      if (list === "hin") planner.back = planner.back.filter((x) => x !== id);
+      if (list === "back") planner.hin = planner.hin.filter((x) => x !== id);
+      planner.suggestKey = null;
       renderPlanner(); recompute(true);
     },
     setChainRound(v) { planner.chainRound = v; renderPlanner(); recompute(); },
@@ -501,7 +514,7 @@
   };
   state.actions = actions;
 
-  const pointRole = (i, n) => (planner.mode !== "ab" ? "start" : i === 0 ? "start" : i === n - 1 && n > 1 ? "end" : "via");
+  const pointRole = (i, n) => (planner.mode === "ziel" ? (i === 0 ? "start" : "end") : planner.mode !== "ab" ? "start" : i === 0 ? "start" : i === n - 1 && n > 1 ? "end" : "via");
   const placeholder = (role) => ({ start: "Start: Ort suchen oder auf Karte tippen", end: "Ziel suchen …", via: "Zwischenziel …" }[role]);
 
   function renderPlanner() {
@@ -509,6 +522,20 @@
     setSeg("profSeg", "prof", planner.profile);
     setSeg("roundUnit", "unit", planner.unit);
     $("roundOpts").classList.toggle("hidden", planner.mode !== "round");
+    const loop = planner.mode === "round" || planner.mode === "ziel";
+    $("zielOpts").classList.toggle("hidden", planner.mode !== "ziel");
+    $("stichBox").classList.toggle("hidden", !loop || !planner.points.length);
+    document.querySelectorAll("#moreOpts .round-only").forEach((x) => x.classList.toggle("hidden", planner.mode !== "round"));
+    document.querySelectorAll("#moreOpts .loop-only").forEach((x) => x.classList.toggle("hidden", !loop));
+    $("modeHint").textContent = {
+      round: "Start setzen – Vorschläge antippen oder Distanz/Zeit wählen. Du bekommst 3 verschiedene Strecken.",
+      ziel: "Start und Ziel setzen: hin und zurück auf verschiedenen Strassen. Optional Pässe für Hin- und Rückweg wählen.",
+      ab: "Von A nach B, beliebig viele Zwischenziele.",
+      chain: "Pässe antippen – die App verbindet sie in der besten Reihenfolge.",
+    }[planner.mode];
+    $("optSum").textContent = [P.PROFILES[planner.profile].label, loop && planner.onlyCH ? "🇨🇭" : "", loop && planner.pause ? "☕" : "",
+      planner.mode === "round" && planner.dir != null ? "🧭 " + DIRS[planner.dir] : "", planner.mode === "round" && planner.passCollect ? "⛰" : "", planner.mode === "round" && planner.stich ? "🌀" : ""].filter(Boolean).join(" · ");
+    if (loop) renderViaLists();
     setSeg("dirSeg", "dir", planner.dir == null ? "" : String(planner.dir));
     $("onlyCH").checked = !!planner.onlyCH;
     $("pauseOn").checked = !!planner.pause;
@@ -531,12 +558,12 @@
     $("roundLbl").textContent = planner.unit === "km" ? `${planner.val} km` : `${fmt(planner.val, planner.val % 1 ? 1 : 0)} Std.`;
     // Punkte: immer mindestens ein leeres Feld für den nächsten Punkt
     const pts = planner.points.slice();
-    const rows = planner.mode !== "ab" ? 1 : Math.max(2, pts.length);
+    const rows = planner.mode === "ziel" ? 2 : planner.mode !== "ab" ? 1 : Math.max(2, pts.length);
     let html = "";
     for (let i = 0; i < rows; i++) {
       const p = pts[i];
       const role = pointRole(i, rows);
-      const lbl = role === "start" ? "A" : role === "end" ? "B" : String(i);
+      const lbl = role === "start" ? "A" : role === "end" ? (planner.mode === "ziel" ? "🎯" : "B") : String(i);
       html += `<div class="pt" data-i="${i}">
         <span class="dot ${p && p.pass ? "pass" : role}">${p && p.pass ? "⛰" : lbl}</span>
         <div class="field"><input type="search" autocomplete="off" data-i="${i}" placeholder="${placeholder(role)}" value="${p ? escapeHtml(p.name) : ""}">
@@ -547,13 +574,53 @@
     }
     $("planPoints").innerHTML = html;
     const n = planner.points.length;
-    $("planHint").textContent = planner.mode === "chain" ? (n ? "Start gesetzt – die Tour beginnt und endet hier (optional)." : "Optional: Startort wählen. Ohne Start beginnt die Tour beim ersten Pass.")
+    $("planHint").textContent = planner.mode === "ziel" ? (n === 0 ? "Start setzen: auf die Karte tippen, Ort suchen oder ◎." : n === 1 ? "Jetzt das Ziel setzen – z. B. Poschiavo." : "")
+      : planner.mode === "chain" ? (n ? "Start gesetzt – die Tour beginnt und endet hier (optional)." : "Optional: Startort wählen. Ohne Start beginnt die Tour beim ersten Pass.")
       : planner.mode === "round"
       ? (n ? "Wähle Distanz oder Fahrzeit – die App schlägt eine kurvige Rundtour vor." : "Tippe auf die Karte oder suche deinen Startort.")
       : n === 0 ? "Tippe auf die Karte oder suche einen Ort, um den Start zu setzen."
         : n === 1 ? "Jetzt das Ziel setzen – auf die Karte tippen oder suchen." : "Weitere Klicks auf die Karte verlängern die Route.";
     renderSuggestions();
     $("passPicker").innerHTML = allSummits().map((x) => `<button class="chip" data-pass="${x.id}">⛰ ${escapeHtml(x.name)}</button>`).join("");
+  }
+
+  /* Chips: Stichstrassen (Rundtour/Ziel) und «hin über / zurück über» (Ziel-Runde) */
+  const viaChip = (kind, id, name, on, icon, title) => `<button class="chip${on ? " on" : ""}" data-${kind}="${id}" title="${escapeHtml(title || "")}">${on ? "✓" : icon} ${escapeHtml(name)}</button>`;
+  function renderViaLists() {
+    const S = planner.points[0], Z = planner.mode === "ziel" ? planner.points[1] : null;
+    if (S) {
+      const ref = (c) => Math.min(P.dist(S.lon, S.lat, c.lon, c.lat), Z ? P.dist(Z.lon, Z.lat, c.lon, c.lat) : Infinity);
+      const list = curvyEnds().map((c) => ({ c, d: ref(c) })).filter((x) => x.d < 60000 || planner.stichSel.includes(x.c.id)).sort((a, b) => a.d - b.d).slice(0, 14);
+      $("stichList").innerHTML = list.length ? list.map(({ c, d }) => viaChip("stich", c.id, c.name, planner.stichSel.includes(c.id), "🌀", `${c.note} · ${fmt(d / 1000)} km Luftlinie`)).join("")
+        : `<p class="hint">Keine kurvigen Stichstrassen in der Nähe.</p>`;
+    }
+    if (planner.mode !== "ziel") return;
+    if (!S || !Z) { $("hinList").innerHTML = $("backList").innerHTML = `<p class="hint">Zuerst Start und Ziel setzen.</p>`; return; }
+    const D = Math.max(1, P.dist(S.lon, S.lat, Z.lon, Z.lat));
+    const det = (p) => (P.dist(S.lon, S.lat, p.lon, p.lat) + P.dist(p.lon, p.lat, Z.lon, Z.lat)) / D;
+    const cand = allSummits().filter((p) => det(p) < 1.9 + 25000 / D || planner.hin.includes(p.id) || planner.back.includes(p.id)).sort((a, b) => det(a) - det(b)).slice(0, 12);
+    $("hinList").innerHTML = viaChip("hin", "", "automatisch", !planner.hin.length, "✨") + cand.map((p) => viaChip("hin", p.id, p.name, planner.hin.includes(p.id), "⛰", `${fmt(p.height)} m`)).join("");
+    $("backList").innerHTML = viaChip("back", "", "automatisch", !planner.back.length, "✨") + cand.map((p) => viaChip("back", p.id, p.name, planner.back.includes(p.id), "⛰", `${fmt(p.height)} m`)).join("");
+  }
+  /* Welche Pässe liegen auf dem Hin- bzw. Rückweg? (für Namen der Ziel-Runde) */
+  function viaNames(res, Z) {
+    const c = res.coords;
+    let zi = 0, zd = Infinity;
+    for (let i = 0; i < c.length; i += 3) { const d = P.dist(c[i][0], c[i][1], Z.lon, Z.lat); if (d < zd) { zd = d; zi = i; } }
+    const hin = [], back = [];
+    for (const sm of allSummits()) {
+      let bi = -1, bd = 400;
+      for (let i = 0; i < c.length; i += 4) { const d = P.dist(c[i][0], c[i][1], sm.lon, sm.lat); if (d < bd) { bd = d; bi = i; } }
+      if (bi >= 0) (bi < zi ? hin : back).push({ i: bi, name: sm.name.replace(/pass$/i, "").replace(/-$/, "") });
+    }
+    const f = (L) => L.sort((a, b) => a.i - b.i).map((x) => x.name);
+    return { hin: f(hin), back: f(back) };
+  }
+  const viaText = (v) => (v.hin.length ? `➡️ ${v.hin.join(" · ")}` : "➡️ direkt") + "  " + (v.back.length ? `⬅️ ${v.back.join(" · ")}` : "⬅️ direkt");
+  function revealResult() {
+    if (!matchMedia("(max-width: 900px)").matches) return;
+    document.body.classList.remove("sheet-peek");
+    setTimeout(() => { const el = $("planResult"); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }, 150);
   }
 
   function escapeHtml(s) { return String(s).replace(/[<>&"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" }[c])); }
@@ -745,6 +812,7 @@
     useResult(it.res);
     drawSuggestions();
     setTimeout(fitPlan, 300);
+    revealResult();
   }
   function setSugH(h) {
     planner.sugH = Math.max(0.75, Math.min(10, Math.round(h * 4) / 4));
@@ -759,7 +827,7 @@
     savePrefs();
     planner.suggestKey = null;
     renderPlanner();
-    if (planner.mode === "round" && planner.points.length) recompute();
+    if ((planner.mode === "round" || planner.mode === "ziel") && planner.points.length) recompute();
   }
 
   // ---------- Pausenorte (Overture places, tools/build_pois.py) ----------
@@ -868,13 +936,29 @@
     const seq = ++planner.seq;
     drawPlanEntities();
     const pts = planner.points;
-    const ready = planner.mode === "round" ? pts.length >= 1 : planner.mode === "chain" ? planner.chain.length + pts.length >= 2 : pts.length >= 2;
+    const ready = planner.mode === "round" ? pts.length >= 1 : planner.mode === "ziel" ? pts.length >= 2 : planner.mode === "chain" ? planner.chain.length + pts.length >= 2 : pts.length >= 2;
     if (!ready) { planner.result = null; renderResult(); return; }
     $("planResult").innerHTML = `<div class="result"><div class="busy">Route wird berechnet …</div></div>`;
     const net = await ensureNetwork();
     if (seq !== planner.seq) return;
     let res;
-    if (planner.mode === "round") {
+    const normPts = (seq) => seq.map((p) => ({ lon: p.lon, lat: p.lat, name: p.name || passLabel(p.id), pass: p.pass || (p.id && passById(p.id) ? p.id : undefined) }));
+    const sel = (ids) => ids.map(passById).filter(Boolean);
+    if (planner.mode === "round" && planner.stichSel.length) {
+      // gewählte Stichstrassen: Start → Arosa → Tschiertschen → Brambrüesch … → Start (je hoch und wieder runter)
+      const order = P.orderPasses(pts[0], sel(planner.stichSel), true);
+      const seqPts = [pts[0]].concat(order, [pts[0]]);
+      res = net.route(seqPts.map((p) => [p.lon, p.lat]), planner.profile, { avoidRepeat: true, repeatFactor: 4, onlyCH: planner.onlyCH });
+      if (res) { res.passes = order.map((x) => x.id); res.chainPts = normPts(seqPts); res.stichTour = true; res.repeat = P.repeatShare(res.coords); }
+      planner.variants = res ? [res] : []; planner.variantIdx = 0;
+    } else if (planner.mode === "ziel") {
+      // Ziel-Runde: hin und zurück auf verschiedenen Wegen, optional über gewählte Pässe und Stichstrassen
+      const v = net.targetLoop(pts[0], pts[1], planner.profile, { hin: sel(planner.hin), back: sel(planner.back), stich: sel(planner.stichSel),
+        passes: allSummits(), onlyCH: planner.onlyCH, maxEval: 10 });
+      v.forEach((r) => (r.chainPts = normPts(r.chainPts)));
+      planner.variants = P.pickDistinct(v, 3); planner.variantIdx = 0;
+      res = planner.variants[0];
+    } else if (planner.mode === "round") {
       const hDrive = planner.unit === "h" ? driveH(planner.val) : 0; // Fahrzeit ohne Pause
       let km = planner.unit === "km" ? planner.val : hDrive * 48; // Startwert ≈ 48 km/h Schnitt
       const summits = allSummits();
@@ -930,6 +1014,7 @@
       return;
     }
     useResult(res);
+    if (planner.reveal) { planner.reveal = false; if (planner.mode === "ziel" || planner.stichSel.length) revealResult(); }
   }
 
   function estimateTime(r) {
@@ -945,14 +1030,17 @@
     const m = M.analyze(coords);
     const pp = res.chainPts && res.chainPts.length ? res.chainPts : planner.points;
     const r = {
-      id: "plan", name: planner.mode === "chain" && res.passes ? `Pässe: ${res.passes.map(passLabel).join(" · ")}` : planner.mode === "round" ? (res.passes && res.passes.length ? `${res.passes.some((id) => curvyEnds().some((c) => c.id === id)) ? "Kurventour" : "Pässe-Tour"} ab ${pp[0].name}: ${res.passes.map(passLabel).join(" · ")}` : `Rundtour ab ${pp[0].name}`) : `${pp[0].name} → ${pp[pp.length - 1].name}`,
+      id: "plan", name: planner.mode === "ziel" ? `Ziel-Runde ${pp[0].name} ⇄ ${planner.points[1].name}`
+        : res.stichTour ? `Stich-Tour ab ${pp[0].name}: ${res.passes.map(passLabel).join(" · ")}`
+        : planner.mode === "chain" && res.passes ? `Pässe: ${res.passes.map(passLabel).join(" · ")}` : planner.mode === "round" ? (res.passes && res.passes.length ? `${res.passes.some((id) => curvyEnds().some((c) => c.id === id)) ? "Kurventour" : "Pässe-Tour"} ab ${pp[0].name}: ${res.passes.map(passLabel).join(" · ")}` : `Rundtour ab ${pp[0].name}`) : `${pp[0].name} → ${pp[pp.length - 1].name}`,
       from: pp[0].name, to: pp[pp.length - 1].name, desc: "",
       coords, m, heights: false, raw: res, repeat: res.repeat != null ? res.repeat : P.repeatShare(res.coords),
       info: { region: "PLAN", pass: "", height: 0, winter: "", notes: [] }, region: "PLAN",
       waypoints: [],
     };
     r.time = { moto: speedProf(coords, m, VEH.moto).total, cabrio: speedProf(coords, m, VEH.cabrio).total };
-    if (planner.pause && planner.mode === "round") {
+    if (planner.mode === "ziel") { res._via = res._via || viaNames(res, planner.points[1]); r.viaText = viaText(res._via); }
+    if (planner.pause && (planner.mode === "round" || planner.mode === "ziel")) {
       await ensurePois();
       if (seq !== planner.seq) return;
       r.pause = findPause(coords);
@@ -962,7 +1050,7 @@
     state.byId.plan = r;
     drawPlanEntities();
     renderResult();
-    setUrl({ p: P.encodePlan({ profile: planner.profile, mode: planner.mode === "round" ? "round" : "ab", km: planner.unit === "km" ? planner.val : Math.round(planner.val * 48), points: pp }) });
+    setUrl({ p: P.encodePlan({ profile: planner.profile, mode: planner.mode === "round" && !res.chainPts ? "round" : "ab", km: planner.unit === "km" ? planner.val : Math.round(planner.val * 48), points: pp }) });
     // Höhen
     try {
       const withH = await sampleHeights(coords);
@@ -994,9 +1082,10 @@
       }
       return bi;
     };
-    const pts = planner.mode === "round" ? [planner.points[0]] : planner.points;
+    const loopMode = planner.mode === "round" || planner.mode === "ziel";
+    const pts = planner.mode === "round" ? [planner.points[0]] : planner.mode === "ziel" ? planner.points.slice(0, 2) : planner.points;
     pts.forEach((p) => { const i = near(p.lon, p.lat); out.push({ name: p.name, km: s[i] / 1000, lon: r.coords[i][0], lat: r.coords[i][1], h: r.coords[i][2] }); });
-    if (planner.mode === "round") {
+    if (loopMode) {
       const L = s[s.length - 1];
       out.push({ name: planner.points[0].name, km: L / 1000, lon: r.coords[r.coords.length - 1][0], lat: r.coords[r.coords.length - 1][1], h: r.coords[r.coords.length - 1][2] });
     }
@@ -1029,12 +1118,13 @@
   const VAR_COL = ["#ff6b1a", "#4aa8ff", "#3fcf8e"];
   function variantChips() {
     const vs = planner.variants;
-    if (planner.mode !== "round" || !vs || vs.length < 2) return "";
+    if ((planner.mode !== "round" && planner.mode !== "ziel") || !vs || vs.length < 2) return "";
     return `<div class="variants"><small>${vs.length} Strecken zur Auswahl – antippen zum Wechseln</small><div class="var-row">${vs.map((v, i) => {
       if (v._t == null) v._t = estimateTime(v);
-      const names = v.passes && v.passes.length ? v.passes.map(passLabel).join(" · ") : "";
+      if (planner.mode === "ziel" && !v._via) v._via = viaNames(v, planner.points[1]);
+      const names = planner.mode === "ziel" ? viaText(v._via) : v.passes && v.passes.length ? v.passes.map(passLabel).join(" · ") : "";
       return `<button class="var${i === planner.variantIdx ? " on" : ""}" data-var="${i}" style="--vc:${VAR_COL[i % 3]}">
-        <b>${"ABC"[i] || i + 1}</b><span>${fmt(v.lengthKm)} km</span><span>${fmtTime(v._t)}</span><small>${fmt(v.curvPerKm)} °/km${names ? " · " + escapeHtml(names) : ""}</small></button>`;
+        <b>${"ABC"[i] || i + 1}</b><span>${fmt(v.lengthKm)} km</span><span>${fmtTime(v._t)}</span><small>${fmt(v.curvPerKm)} °/km</small>${names ? `<em>${escapeHtml(names)}</em>` : ""}</button>`;
     }).join("")}</div></div>`;
   }
 
@@ -1050,6 +1140,7 @@
     el.innerHTML = `<div class="result">
       ${variantChips()}
       <h3>${escapeHtml(r.name)}</h3>
+      ${r.viaText ? `<div class="via-line">${escapeHtml(r.viaText)}</div>` : ""}
       <div class="ft">${PF_PROFILE_LABEL()} · ${r.heights ? m.verdict : "Höhenprofil wird geladen …"}</div>
       <div class="badges">${badges}</div>
       <div class="stats">
@@ -1135,6 +1226,18 @@
       });
     }
     const r = planner.result;
+    if (r && r.raw && r.raw.chainPts && planner.mode !== "chain") {
+      r.raw.chainPts.forEach((x) => {
+        if (!x.pass) return;
+        const isStich = curvyEnds().some((c) => c.id === x.pass);
+        planner.ents.push(ents.add({
+          position: C.Cartesian3.fromDegrees(x.lon, x.lat),
+          point: { pixelSize: 13, color: C.Color.fromCssColorString(isStich ? "#b07cff" : "#ff6b1a"), outlineColor: C.Color.WHITE, outlineWidth: 3, heightReference: C.HeightReference.CLAMP_TO_GROUND, disableDepthTestDistance: Number.POSITIVE_INFINITY },
+          label: { text: (isStich ? "🌀 " : "⛰ ") + x.name, font: "600 12px Inter, sans-serif", fillColor: C.Color.WHITE, outlineColor: C.Color.BLACK, outlineWidth: 3,
+            style: C.LabelStyle.FILL_AND_OUTLINE, pixelOffset: new C.Cartesian2(0, -20), heightReference: C.HeightReference.CLAMP_TO_GROUND, disableDepthTestDistance: Number.POSITIVE_INFINITY },
+        }));
+      });
+    }
     if (r && r.pause) {
       planner.ents.push(ents.add({
         position: C.Cartesian3.fromDegrees(r.pause.lon, r.pause.lat),
@@ -1148,10 +1251,10 @@
       const step = Math.max(1, Math.floor(r.raw.coords.length / 3000));
       r.raw.coords.forEach((c, i) => { if (i % step === 0 || i === r.raw.coords.length - 1) flat.push(c[0], c[1]); });
       planner.ents.push(ents.add({
-        polyline: { positions: C.Cartesian3.fromDegreesArray(flat), width: 6, clampToGround: true, material: C.Color.fromCssColorString(planner.mode === "round" && planner.variants.length > 1 ? VAR_COL[planner.variantIdx % 3] : planner.profile === "fast" ? "#4aa8ff" : "#ff6b1a").withAlpha(0.95) },
+        polyline: { positions: C.Cartesian3.fromDegreesArray(flat), width: 6, clampToGround: true, material: C.Color.fromCssColorString((planner.mode === "round" || planner.mode === "ziel") && planner.variants.length > 1 ? VAR_COL[planner.variantIdx % 3] : planner.profile === "fast" ? "#4aa8ff" : "#ff6b1a").withAlpha(0.95) },
       }));
     }
-    if (r && planner.mode === "round" && planner.variants.length > 1) {
+    if (r && (planner.mode === "round" || planner.mode === "ziel") && planner.variants.length > 1) {
       planner.variants.forEach((v, i) => {
         if (i === planner.variantIdx) return;
         const flat = [];
@@ -1181,7 +1284,7 @@
     if (name === null) return;
     list.unshift({
       id: Date.now().toString(36), name: name || r.name, date: new Date().toISOString().slice(0, 10),
-      plan: P.encodePlan({ profile: planner.profile, mode: planner.mode === "round" ? "round" : "ab", km: planner.unit === "km" ? planner.val : Math.round(planner.val * 48), points: (r.raw && r.raw.chainPts) || planner.points }),
+      plan: P.encodePlan({ profile: planner.profile, mode: planner.mode === "round" && !(r.raw && r.raw.chainPts) ? "round" : "ab", km: planner.unit === "km" ? planner.val : Math.round(planner.val * 48), points: (r.raw && r.raw.chainPts) || planner.points }),
       km: r.m.lengthKm, hairpins: r.m.hairpins, time: r.time[state.vehicle],
     });
     localStorage.setItem(SAVE_KEY, JSON.stringify(list.slice(0, 100)));
@@ -1983,6 +2086,10 @@
     $("onlyCH").onchange = (e) => setRoundOpt("onlyCH", e.target.checked);
     $("pauseOn").onchange = (e) => setRoundOpt("pause", e.target.checked);
     $("stichOn").onchange = (e) => setRoundOpt("stich", e.target.checked);
+    $("stichList").onclick = (e) => { const b = e.target.closest("[data-stich]"); if (b) actions.toggleVia("stichSel", b.dataset.stich); };
+    $("hinList").onclick = (e) => { const b = e.target.closest("[data-hin]"); if (b) actions.toggleVia("hin", b.dataset.hin); };
+    $("backList").onclick = (e) => { const b = e.target.closest("[data-back]"); if (b) actions.toggleVia("back", b.dataset.back); };
+    $("layerToggle").onclick = () => $("layerBar").classList.toggle("open");
     $("nearSuggest").onclick = (e) => {
       if (e.target.closest("#nearLocate")) return locateForExplore(false);
       const b = e.target.closest("[data-near]");

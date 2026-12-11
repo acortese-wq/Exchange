@@ -85,6 +85,7 @@ window.PFInfo = {
     {id:  "mutten", name:  "Mutten", note:  "Kehren hoch über der Schinschlucht", lon:  9.50354, lat:  46.67995},
     {id:  "feldis", name:  "Feldis", note:  "Domleschger Kehren auf die Sonnenterrasse", lon:  9.45233, lat:  46.78966},
     {id:  "tschiertschen", name:  "Tschiertschen", note:  "Kurvenreich über Passugg und Praden", lon:  9.6065, lat:  46.81763},
+    {id: "brambrueesch", name: "Brambrüesch", note: "Chur: enge Bergstrasse auf den Hausberg", lon: 9.51301, lat: 46.81945},
     {id:  "sertig", name:  "Sertig", note:  "Davoser Seitental mit Wasserfall", lon:  9.84588, lat:  46.72999},
     {id:  "stantoenien", name:  "St. Antönien", note:  "Prättigauer Seitental, Walserdorf", lon:  9.81301, lat:  46.96996},
     {id:  "schuders", name:  "Schuders", note:  "enge Kehren hoch über Schiers", lon:  9.73688, lat:  46.99122},

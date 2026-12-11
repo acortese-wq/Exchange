@@ -451,6 +451,60 @@
     return out.sort((a, b) => b.score - a.score);
   };
 
+  /* «Ziel-Runde»: Start → Ziel → Start, hin und zurück auf verschiedenen Wegen.
+     opts.hin / opts.back: feste Zwischenziele (z. B. hin über Julier, zurück über Splügen);
+     leer = automatisch aus opts.passes wählen. opts.stich: Stichstrassen auf dem Hinweg. */
+  Network.prototype.targetLoop = function (S, Z, prof, opts) {
+    opts = opts || {};
+    const D = dist(S.lon, S.lat, Z.lon, Z.lat);
+    const stich = opts.stich || [];
+    const make = (hin, back) => {
+      const seq = [S].concat(orderPasses(S, hin.concat(stich), false), [Z], orderPasses(Z, back, false), [S]);
+      const r = this.route(seq.map((p) => [p.lon, p.lat]), prof, { avoidRepeat: true, repeatFactor: stich.length ? 6 : 20, onlyCH: opts.onlyCH });
+      if (!r) return null;
+      r.repeat = repeatShare(r.coords);
+      r.chainPts = seq;
+      r.hin = hin.map((p) => p.id); r.back = back.map((p) => p.id);
+      return r;
+    };
+    const hinFix = opts.hin && opts.hin.length ? opts.hin : null;
+    const backFix = opts.back && opts.back.length ? opts.back : null;
+    // Kandidaten: Pässe, die keinen grossen Umweg bedeuten
+    const det = (p) => (dist(S.lon, S.lat, p.lon, p.lat) + dist(p.lon, p.lat, Z.lon, Z.lat)) / Math.max(D, 1);
+    const cands = (opts.passes || [])
+      .filter((p) => det(p) < 1.6 + 20000 / Math.max(D, 1) && dist(p.lon, p.lat, Z.lon, Z.lat) > 3000 && dist(p.lon, p.lat, S.lon, S.lat) > 3000)
+      .filter((p) => !opts.onlyCH || this.inCH(p.lon, p.lat))
+      .sort((a, b) => det(a) - det(b)).slice(0, 8);
+    const hinOpts = hinFix ? [hinFix] : [[]].concat(cands.map((p) => [p]));
+    const backOpts = backFix ? [backFix] : [[]].concat(cands.map((p) => [p]));
+    const combos = [];
+    for (const h of hinOpts) for (const b of backOpts) {
+      if (h.length && b.length && h[0].id === b[0].id) continue;
+      const est = (h.length ? det(h[0]) : 1) + (b.length ? det(b[0]) : 1);
+      combos.push({ h, b, est, k: h.length + b.length });
+    }
+    // zuerst Kombinationen mit verschiedenen Pässen hin und zurück, kurze Umwege bevorzugt
+    combos.sort((x, y) => y.k - x.k || x.est - y.est);
+    const pick = [];
+    const want = opts.maxEval || 10;
+    const fixedBoth = hinFix && backFix;
+    if (fixedBoth) pick.push(combos[0]);
+    else {
+      pick.push(...combos.filter((c) => c.k === 2).slice(0, want - 2));
+      pick.push(...combos.filter((c) => c.k < 2).slice(0, 2));
+    }
+    const out = [];
+    let minL = Infinity;
+    for (const c of pick) {
+      const r = make(c.h, c.b);
+      if (!r) continue;
+      minL = Math.min(minL, r.lengthKm);
+      out.push(r);
+    }
+    for (const r of out) r.score = r.curvPerKm - r.repeat * 1500 - Math.max(0, r.lengthKm / minL - 1.35) * 250 + (r.hin.length + r.back.length) * 15;
+    return out.sort((a, b) => b.score - a.score);
+  };
+
   /* Aus vielen Varianten n deutlich verschiedene wählen (wie «Round-Trip Routing» bei Garmin):
      die beste zuerst, dann jeweils die beste, die sich mit den gewählten wenig überschneidet. */
   function pickDistinct(variants, n) {
