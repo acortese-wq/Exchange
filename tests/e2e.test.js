@@ -475,6 +475,20 @@ test("Weltweit: Rundtour von überall – Strassen aus OpenStreetMap, Höhen aus
     assert.equal(await page.evaluate(() => window.__pf.planner.gravel), "never");
     await page.waitForFunction(() => { const r = window.__pf.planner.result; return r && r.heights; }, null, { timeout: 180000 });
     assert.ok(await page.evaluate(() => !(window.__pf.planner.result.raw.gravelM > 0)));
+    // Offline anbieten → speichern → in «Gespeichert» sichtbar → löschen
+    await page.route(/tiles\.maps\.eox\.at/, (route) => route.fulfill({ status: 200, contentType: "image/jpeg", body: Buffer.from("ffd8ffd9", "hex") }));
+    await page.waitForFunction(() => document.querySelector('#planResult [data-act="offline"]'), null, { timeout: 30000 });
+    assert.match(await page.textContent("#planResult .offline-box"), /ca\. \d+ MB/);
+    await page.evaluate(() => document.querySelector('#planResult [data-act="offline"]').click());
+    await page.waitForFunction(() => document.querySelector("#planResult .offline-box.ok"), null, { timeout: 240000 });
+    const off = await page.evaluate(async () => ({ list: JSON.parse(localStorage.getItem("passfahrt.offline.v1")), n: (await (await caches.open("passfahrt-offline")).keys()).length }));
+    assert.equal(off.list.length, 1);
+    assert.ok(off.n > 300, `Kacheln: ${off.n}`);
+    await page.click('.tab[data-tab="saved"]');
+    assert.match(await page.textContent("#savedList"), /Offline-Gebiete/);
+    page.once("dialog", (d) => d.accept());
+    await page.evaluate(() => document.querySelector("[data-off-rm]").click());
+    await page.waitForFunction(async () => !localStorage.getItem("passfahrt.offline.v1").includes("bbox") && (await (await caches.open("passfahrt-offline")).keys()).length === 0, null, { timeout: 30000 });
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

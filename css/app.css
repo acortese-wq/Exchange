@@ -445,3 +445,13 @@ button, .chip, .card, .btn, .tab, a, label, select { touch-action: manipulation;
 .steps li.end { cursor: default; }
 .back-row input[type="time"] { background: var(--panel); color: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; font: inherit; color-scheme: dark; }
 .back-row { margin-top: 6px; }
+
+/* Offline-Gebiete */
+.offline-box { display: flex; gap: 10px; align-items: center; margin: 10px 0; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 12px; background: rgba(74,168,255,.07); }
+.offline-box.ok { border-style: solid; background: rgba(63,207,142,.08); }
+.offline-box .ic { font-size: 20px; flex: none; }
+.offline-box > div { flex: 1; min-width: 0; }
+.offline-box b { display: block; font-size: 14px; }
+.offline-box small { color: var(--muted); font-size: 12px; }
+.offline-box .bar { height: 5px; border-radius: 3px; background: var(--line); margin-top: 6px; overflow: hidden; }
+.offline-box .bar i { display: block; height: 100%; background: var(--accent); transition: width .2s; }

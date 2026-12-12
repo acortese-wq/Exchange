@@ -71,6 +71,7 @@ Messwerte sind aus Geodaten berechnet, Sperrzeiten sind Erfahrungswerte – vor 
 - **☕ Pausenstopp weltweit**: Restaurants, Cafés, Biergärten, Glace und Berghütten rund um den Start aus OpenStreetMap (nur wenn der Pausenstopp eingeschaltet ist).
 - **Tempolimits aus OpenStreetMap** (maxspeed, auch «DE:rural», «IT:urban» usw. nach Landesregel) – für Fahrzeit und Routing.
 - **🪨 Schotter: meiden / nur Asphalt / erlaubt** (Adventure-Töff) – gilt auch im eingebauten Netz.
+- **📥 Offline-Gebiete**: Nach einer Planung ausserhalb des eingebauten Netzes bietet die App an, das Gebiet (± 60 km) zu behalten: Strassen und Pausenorte ohne Ablaufdatum, Gelände bis Zoom 11 und Satellitenbild bis Zoom 12 (ca. 30 MB). Verwaltung unter «Gespeichert»; der Service Worker liefert die Kacheln ohne Netz aus.
 - **🕔 Zurück um …**: Uhrzeit wählen statt Dauer – die Fahrzeit (inkl. Pause) wird ab jetzt berechnet.
 
 ## Neu: Routenplaner, San Bernardino–Lukmanier, Handy-Bedienung

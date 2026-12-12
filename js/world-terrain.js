@@ -52,9 +52,19 @@
     return a * (1 - tx) * (1 - ty) + b * tx * (1 - ty) + c * (1 - tx) * ty + d * tx * ty;
   }
 
-  /* Höhen (m ü. M.) für [[lon, lat], …] */
+  /* Höhen (m ü. M.) für [[lon, lat], …] – fehlt eine Kachel (offline), mit der gröberen Stufe */
   async function sample(coords, z) {
     z = z || 12;
+    try { return await sampleZ(coords, z); } catch (e) { if (z > 9) return sample(coords, z - 1); throw e; }
+  }
+  /* Kachel-Adressen für ein Gebiet (Offline-Speicher) */
+  function tileList(bbox, z) {
+    const a = pix(bbox[0], bbox[3], z), b = pix(bbox[2], bbox[1], z), out = [];
+    for (let x = Math.floor(a[0] / 256); x <= Math.floor(b[0] / 256); x++) for (let y = Math.floor(a[1] / 256); y <= Math.floor(b[1] / 256); y++) out.push([z, x, y]);
+    return out;
+  }
+  const url = (z, x, y) => URL_T.replace("{z}", z).replace("{x}", x).replace("{y}", y);
+  async function sampleZ(coords, z) {
     const px = coords.map((c) => pix(c[0], c[1], z));
     const need = new Map();
     px.forEach(([x, y]) => { const k = `${Math.floor(x / 256)}/${Math.floor(y / 256)}`; if (!need.has(k)) need.set(k, null); });
@@ -74,10 +84,13 @@
       credit: new C.Credit("Gelände ausserhalb CH: Terrain Tiles (Mapzen/AWS Open Data: SRTM, EU-DEM u. a.)"),
       callback: async (x, y, level) => {
         // ab Zoom 14 aus dem Vorgänger-Kachelbild ausschneiden
-        const z = Math.min(level, MAXZ), f = Math.pow(2, level - z);
-        const tx = Math.floor(x / f), ty = Math.floor(y / f);
-        let h;
-        try { h = await tile(z, tx, ty); } catch (e) { return new Float32Array(N * N); }
+        // nicht erreichbar (z. B. offline nur bis Zoom 11 gespeichert) → gröbere Kachel ausschneiden
+        let z = Math.min(level, MAXZ), f, tx, ty, h = null;
+        for (; z >= Math.min(level, 6) && !h; z--) {
+          f = Math.pow(2, level - z); tx = Math.floor(x / f); ty = Math.floor(y / f);
+          try { h = await tile(z, tx, ty); } catch (e) { h = null; }
+        }
+        if (!h) return new Float32Array(N * N);
         const ox = ((x % f) * 256) / f, oy = ((y % f) * 256) / f, span = 256 / f;
         const out = new Float32Array(N * N);
         const off = offsetFn ? offsetFn() : 0;
@@ -89,5 +102,5 @@
     });
   }
 
-  return { sample, provider, pix };
+  return { sample, provider, pix, tileList, url };
 });

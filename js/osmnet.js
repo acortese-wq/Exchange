@@ -220,9 +220,12 @@ out qt;`;
     const cacheKey = `https://passfahrt.local/osm/${pois ? "pois" : "v2"}/` + region.key;
     let cache = null;
     try { cache = typeof caches !== "undefined" ? await caches.open("passfahrt-osm") : null; } catch (e) { cache = null; }
+    let stale = null;
     if (cache) {
       const hit = await cache.match(cacheKey);
-      if (hit && Date.now() - (+hit.headers.get("x-time") || 0) < 14 * 864e5) return hit.json();
+      // offline gespeicherte Gebiete (opts.maxAge = Infinity) verfallen nie; sonst 14 Tage
+      if (hit && Date.now() - (+hit.headers.get("x-time") || 0) < (opts.maxAge || 14 * 864e5)) return hit.json();
+      if (hit) stale = hit; // abgelaufen: neu laden, im Funkloch aber die alte Fassung nehmen
     }
     const body = "data=" + encodeURIComponent(pois ? poiQuery(region.bbox) : query(region.bbox));
     let lastErr = null;
@@ -239,6 +242,7 @@ out qt;`;
         return data;
       } catch (e) { lastErr = e; }
     }
+    if (stale) return stale.json();
     throw lastErr || new Error("Strassendaten nicht erreichbar");
   }
 

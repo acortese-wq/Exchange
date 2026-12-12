@@ -500,10 +500,11 @@
     const cur = state.region;
     const margin = pts.length > 1 ? 0.05 : 0.35; // Rundtour: Start muss gut im Gebiet liegen
     if (cur && pts.every((p) => window.PFOsm.contains(cur.bbox, p, margin))) { setWorld(cur); return cur.net; }
-    const reg = window.PFOsm.regionFor(pts);
+    const kept = loadOffline().find((x) => pts.every((p) => window.PFOsm.contains(x.bbox, p, margin)));
+    const reg = kept ? { key: kept.key, bbox: kept.bbox, km: Math.round((kept.bbox[3] - kept.bbox[1]) * 110.57) } : window.PFOsm.regionFor(pts);
     if (reg.km > 350) throw new Error("far");
     if (!state.regionLoad || state.regionLoad.key !== reg.key) {
-      state.regionLoad = { key: reg.key, p: window.PFOsm.fetchRegion(reg).then((data) => {
+      state.regionLoad = { key: reg.key, p: window.PFOsm.fetchRegion(reg, kept ? { maxAge: Infinity } : {}).then((data) => {
         const net = new P.Network(data);
         return { key: reg.key, bbox: reg.bbox, km: reg.km, net, data, passes: data.passes || [] };
       }) };
@@ -979,7 +980,7 @@
     // weltweit: Pausenorte rund um den Start aus OpenStreetMap nachladen (einmal je Gebiet)
     const w = state.world;
     if (w) {
-      if (!w.poisP) w.poisP = poiPromise.then(() => window.PFOsm.fetchRegion(w, { kind: "pois" })).then((d) => addPois(d.p, w.passes)).catch(() => { w.poisP = null; });
+      if (!w.poisP) w.poisP = poiPromise.then(() => window.PFOsm.fetchRegion(w, { kind: "pois", maxAge: offlineFor(w.key) ? Infinity : undefined })).then((d) => addPois(d.p, w.passes)).catch(() => { w.poisP = null; });
       return w.poisP;
     }
     return poiPromise;
@@ -1330,6 +1331,7 @@
         <div><b>${r.heights ? "ca. " + fmt(m.maxGrade) + " %" : "…"}</b>max. Steigung</div>
       </div>
       ${r.pause ? `<div class="pause-box"><span class="ic">☕</span><div><b>${escapeHtml(r.pause.name)}</b><small>${r.pause.cat}${r.pause.pass ? ` auf dem ${escapeHtml(r.pause.pass)}` : ""} · nach ${fmt(r.pause.km)} km (ca. ${fmtTime(r.time[state.vehicle] * r.pause.frac)}) · ${r.pause.min} min Pause · Gesamt ${fmtTime(r.time[state.vehicle] + r.pause.min * 60)}</small></div></div>` : ""}
+      ${offlineBox(r)}
       ${r.world ? `<div class="note world">🌍 Strassen live aus OpenStreetMap (${fmt(r.world.data.km)} km Netz rund um den Start) – Tempolimits und Pässe dort ohne Gewähr.</div>` : ""}
       ${r.raw && r.raw.gravelM > 50 ? `<div class="note">🪨 Enthält ca. ${fmt(Math.round(r.raw.gravelM / 50) * 50)} m Naturbelag (Schotter) – die einzige Verbindung dorthin, mit dem Töff gut fahrbar, langsam fahren.</div>` : ""}
       ${(() => { const cl = closedOnRoute(r.coords); return cl.length ? `<div class="note winter">❄ Typische Wintersperre: ${cl.map((x) => `<b>${escapeHtml(x.name)}</b> (${escapeHtml(x.winter)})`).join(", ")} – vor der Fahrt die aktuelle Passinfo prüfen (alpen-paesse.ch, TCS).</div>` : ""; })()}
@@ -1391,6 +1393,8 @@
     }
     if (act === "variant") actions.nextVariant();
     if (act === "clear") actions.clear();
+    if (act === "offline") saveRegionOffline(r.world);
+    if (act === "offline-rm" && r.world && confirm("Offline-Gebiet löschen?")) removeOffline(r.world.key);
   }
 
   function downloadGpx(r) {
@@ -1502,6 +1506,76 @@
     toast("Gespeichert ⭐");
     renderSaved();
   }
+  /* ---------- Offline-Gebiete: Strassen, Pausenorte, Gelände- und Satellitenkacheln behalten ---------- */
+  const OFF_KEY = "passfahrt.offline.v1";
+  const loadOffline = () => { try { return JSON.parse(localStorage.getItem(OFF_KEY)) || []; } catch (e) { return []; } };
+  const saveOfflineList = (l) => { try { localStorage.setItem(OFF_KEY, JSON.stringify(l)); } catch (e) { /* voll */ } };
+  const offlineFor = (key) => loadOffline().find((x) => x.key === key);
+  const EOX = "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2023_3857/default/g/{z}/{y}/{x}.jpg";
+  // Gelände bis Zoom 11 (~70 m, reicht fürs Profil), Satellitenbild bis Zoom 12
+  function offlineUrls(bbox) {
+    const W = window.PFWorld, out = [];
+    for (let z = 7; z <= 11; z++) W.tileList(bbox, z).forEach(([zz, x, y]) => out.push(W.url(zz, x, y)));
+    for (let z = 7; z <= 12; z++) W.tileList(bbox, z).forEach(([zz, x, y]) => out.push(EOX.replace("{z}", zz).replace("{x}", x).replace("{y}", y)));
+    return out;
+  }
+  const offlineMB = (bbox) => Math.round(offlineUrls(bbox).length * 0.06 + 3);
+  async function saveRegionOffline(w) {
+    if (!w || state.offlineBusy) return;
+    if (typeof caches === "undefined") return toast("Offline-Speicher wird von diesem Browser nicht unterstützt.");
+    state.offlineBusy = { done: 0, total: 0 };
+    renderResult();
+    try {
+      if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+      // Strassen und Pausenorte: Zwischenspeicher ohne Ablaufdatum
+      await window.PFOsm.fetchRegion(w, { maxAge: Infinity });
+      await window.PFOsm.fetchRegion(w, { kind: "pois", maxAge: Infinity }).catch(() => null);
+      const urls = offlineUrls(w.bbox);
+      state.offlineBusy.total = urls.length;
+      const cache = await caches.open("passfahrt-offline");
+      let fail = 0, k = 0;
+      const worker = async () => {
+        while (k < urls.length) {
+          const u = urls[k++];
+          try {
+            if (!(await cache.match(u, { ignoreVary: true }))) { const r = await fetch(u); if (r.ok) await cache.put(u, r); else fail++; }
+          } catch (e) { fail++; }
+          state.offlineBusy.done++;
+          if (state.offlineBusy.done % 20 === 0) renderResult();
+        }
+      };
+      await Promise.all([1, 2, 3, 4, 5, 6].map(worker));
+      const name = (planner.points[0] && planner.points[0].name) || "Gebiet";
+      const l = loadOffline().filter((x) => x.key !== w.key);
+      l.unshift({ key: w.key, bbox: w.bbox, name, date: new Date().toLocaleDateString("de-CH"), mb: offlineMB(w.bbox), km: w.data.km });
+      saveOfflineList(l);
+      toast(fail ? `Offline gespeichert – ${fail} Kacheln fehlen (später nochmals speichern).` : `Gebiet «${name}» offline gespeichert – Rundtouren gehen hier jetzt auch ohne Netz.`);
+    } catch (e) {
+      toast("Speichern nicht möglich – Verbindung prüfen und nochmals versuchen.");
+    }
+    state.offlineBusy = null;
+    renderResult(); renderSaved();
+  }
+  async function removeOffline(key) {
+    const x = offlineFor(key);
+    if (!x) return;
+    try {
+      const c = await caches.open("passfahrt-offline");
+      await Promise.all(offlineUrls(x.bbox).map((u) => c.delete(u, { ignoreVary: true })));
+      const o = await caches.open("passfahrt-osm");
+      await Promise.all(["v2", "pois"].map((k) => o.delete(`https://passfahrt.local/osm/${k}/${key}`)));
+    } catch (e) { /* egal */ }
+    saveOfflineList(loadOffline().filter((y) => y.key !== key));
+    renderSaved(); renderResult();
+  }
+  function offlineBox(r) {
+    if (!r.world) return "";
+    const w = r.world, b = state.offlineBusy, kept = offlineFor(w.key);
+    if (b) return `<div class="offline-box"><span class="ic">📥</span><div><b>Wird offline gespeichert …</b><small>${b.total ? `${b.done} / ${b.total} Kacheln` : "Strassen und Pausenorte"}</small><div class="bar"><i style="width:${b.total ? Math.round((100 * b.done) / b.total) : 3}%"></i></div></div></div>`;
+    if (kept) return `<div class="offline-box ok"><span class="ic">✓</span><div><b>Offline verfügbar</b><small>Gebiet «${escapeHtml(kept.name)}» gespeichert am ${kept.date} · ca. ${kept.mb} MB</small></div><button class="btn small ghost" data-act="offline-rm">Löschen</button></div>`;
+    return `<div class="offline-box"><span class="ic">📥</span><div><b>Für unterwegs ohne Netz behalten?</b><small>Strassen, Pausenorte, Gelände und Satellitenbild im Umkreis von ca. 60 km – ca. ${offlineMB(w.bbox)} MB. Ideal für Ferien und Funklöcher am Pass.</small></div><button class="btn small primary" data-act="offline">Offline speichern</button></div>`;
+  }
+
   function renderSaved() {
     const list = loadSaved();
     $("savedList").innerHTML = list.length ? list.map((x) => `<article class="card" data-saved="${x.id}">
@@ -1510,6 +1584,14 @@
         <div class="acts"><button class="btn small primary" data-open="${x.id}">Öffnen</button><button class="btn small ghost" data-rm="${x.id}">Löschen</button></div>
       </article>`).join("")
       : `<div class="empty"><span class="big">⭐</span>Noch nichts gespeichert.<br>Plane eine Route und tippe auf «Speichern».</div>`;
+    const off = loadOffline();
+    if (off.length) {
+      $("savedList").innerHTML += `<h3 class="sub-h">📥 Offline-Gebiete</h3>` + off.map((x) => `<article class="card" data-off="${x.key}">
+        <h3>${escapeHtml(x.name)} <small>± 60 km</small></h3>
+        <div class="ft">gespeichert am ${x.date} · ${fmt(x.km || 0)} km Strassen · ca. ${x.mb} MB</div>
+        <div class="acts"><button class="btn small primary" data-off-open="${x.key}">Rundtour planen</button><button class="btn small ghost" data-off-rm="${x.key}">Löschen</button></div>
+      </article>`).join("");
+    }
   }
   function openPlan(str) {
     const pl = P.decodePlan(str);
@@ -2393,6 +2475,17 @@
       const o = e.target.closest("[data-open]"), rm = e.target.closest("[data-rm]");
       const list = loadSaved();
       if (o) { const x = list.find((y) => y.id === o.dataset.open); if (x) openPlan(x.plan); }
+      const oo = e.target.closest("[data-off-open]"), orm = e.target.closest("[data-off-rm]");
+      if (orm && confirm("Offline-Gebiet löschen?")) return removeOffline(orm.dataset.offRm);
+      if (oo) {
+        const x = offlineFor(oo.dataset.offOpen);
+        if (x) {
+          planner.mode = "round";
+          planner.points = [{ lon: (x.bbox[0] + x.bbox[2]) / 2, lat: (x.bbox[1] + x.bbox[3]) / 2, name: x.name }];
+          showTab("planner"); renderPlanner(); recompute();
+        }
+        return;
+      }
       if (rm && confirm("Diese Tour löschen?")) { localStorage.setItem(SAVE_KEY, JSON.stringify(list.filter((y) => y.id !== rm.dataset.rm))); renderSaved(); }
     };
     // Bottom-Sheet (Handy): Griff ziehen (rastet ein: klein / halb / gross) oder tippen = nächste Grösse
