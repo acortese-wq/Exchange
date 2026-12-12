@@ -212,3 +212,14 @@ test("Wintersperren: Sperrzeiten aus dem Steckbrief, gesperrter Pass wird umfahr
   n2.setClosed([]);
   assert.ok(near(n2.route([A, B], "curvy")) < 300);
 });
+
+test("Fahrverbote: Waldstrasse Felsberg–Tamins (Pradamalerstrasse) ist nicht im Netz", () => {
+  const WALD = [9.45145, 46.84037]; // Punkt auf der gesperrten Waldstrasse am Rhein
+  const s = net.snap(WALD[0], WALD[1]);
+  assert.ok(!s || s.d > 300, `nächste Strasse ${s && Math.round(s.d)} m`);
+  for (const prof of ["fast", "curvy", "extra"]) {
+    const r = net.route([[9.4745, 46.8455], [9.4035, 46.8285]], prof);
+    const near = Math.min(...r.coords.map((c) => P.dist(c[0], c[1], WALD[0], WALD[1])));
+    assert.ok(near > 300, `${prof}: ${Math.round(near)} m an der Waldstrasse`);
+  }
+});

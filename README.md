@@ -61,6 +61,10 @@ Messwerte sind aus Geodaten berechnet, Sperrzeiten sind Erfahrungswerte – vor 
 - **15 zusätzliche Pässe**: Stilfserjoch, Gavia, Mortirolo, Forcola di Livigno, Eira, Foscagno, Tonale, Aprica, Reschen, Silvretta, Arlberg, Flexen, Hochtannberg, Furkajoch, Faschinajoch.
 - Ortssuche findet auch Orte im Ausland (Chiavenna, Bormio, Livigno …).
 
+## Neu: Fahrverbote aus OpenStreetMap abgeglichen
+
+swissTLM3D führt viele Wald-, Alp- und Flurstrassen als 3- bzw. 4-m-Strasse ohne Beschränkung (z. B. Pradamalerstrasse Felsberg–Tamins), obwohl dort ein allgemeines Fahrverbot gilt. `tools/fetch_access.py` lädt die OSM-Abschnitte im Netzgebiet aus Overture Maps; `build_network.py` (über `tools/access_bans.py`) lässt Nebenstrassen weg, die überwiegend auf OSM-Wegen (track, Fuss-/Rad-/Reitweg) oder Abschnitten mit Fahrverbot für Motorfahrzeuge liegen – auch «Zubringer gestattet». Haupt-, Verbindungs- und Passstrassen werden nie entfernt. Ergebnis: rund 1300 km gesperrte Strassen weniger, Netz 17 600 km.
+
 ## Neu: Rundtouren von überall
 
 - Start irgendwo setzen (Ort, Adresse, Standort oder Karte) – auch in Deutschland, Italien, Frankreich, Österreich …: Liegt der Start ausserhalb des eingebauten Netzes, lädt die App die Strassen im Umkreis von ca. 60 km live aus **OpenStreetMap** (`js/osmnet.js`, Overpass mit Ausweich-Servern, 14 Tage zwischengespeichert).

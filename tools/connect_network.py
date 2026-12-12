@@ -52,6 +52,8 @@ def gravel_segments():
     """Kurze, öffentlich befahrbare Naturbelag-Abschnitte aus dem swissTLM3D-Zwischenspeicher."""
     sys.path.insert(0, os.path.dirname(__file__))
     import build_network as N  # noqa: E402
+    import access_bans  # noqa: E402
+    bans = access_bans.Bans()  # Wald-/Flurwege mit Fahrverbot laut OSM nicht als Verbindung nehmen
     out, seen = [], set()
     for f in glob.glob(os.path.join(os.path.dirname(__file__), ".cache", "[0-9]*_*_*_*.json")):
         try:
@@ -73,7 +75,7 @@ def gravel_segments():
             g = r["geometry"]
             for line in (g["coordinates"] if g["type"] == "MultiLineString" else [g["coordinates"]]):
                 L = sum(dist(*line[i - 1][:2], *line[i][:2]) for i in range(1, len(line)))
-                if 2 <= len(line) and L <= 800:
+                if 2 <= len(line) and L <= 800 and not bans.banned([[c[0], c[1]] for c in line]):
                     out.append(([[c[0], c[1]] for c in line], L, N.classify(p), p.get("strassenname") or ""))
     return out
 

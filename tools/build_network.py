@@ -31,6 +31,7 @@ BORDER = os.path.join(B.CACHE_DIR, "kanton_gr.json")
 DRIVABLE = {0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 20, 21}
 HIGHWAY = {0, 1, 2}
 RESTRICTED = {1400, 1800, 1900, 2000}  # Fahrverbote u. ä. auf Nebenstrassen
+MINOR = {3, 4, 5, 6, 10, 11, 20, 21}  # nur Nebenstrassen mit OSM abgleichen (nie Haupt- und Passstrassen)
 PASS_ROADS = {"Pragelstrasse", "Richisauerstrasse"}  # Passstrassen mit nur zeitweisem Fahrverbot (Wochenende) – trotzdem aufnehmen
 # Verbindungen zwischen den ausserkantonalen Pässen (lon, lat)
 CONNECTORS = [
@@ -181,6 +182,27 @@ def main():
                 if fid not in feats and keep(f["properties"]):
                     feats[fid] = f
     print(f"\n{len(feats)} befahrbare Strassenabschnitte")
+    # ---- Fahrverbote, die swissTLM3D nicht kennt (Wald-/Flurstrassen): Abgleich mit OpenStreetMap
+    import access_bans
+    bans = access_bans.Bans()
+    if bans.ok:
+        dropped, km = {}, 0.0
+        for fid in list(feats):
+            p = feats[fid]["properties"]
+            if p.get("objektart") not in MINOR or classify(p) != 3 or p.get("strassenname") in PASS_ROADS:
+                continue
+            g = feats[fid]["geometry"]
+            lines = g["coordinates"] if g["type"] == "MultiLineString" else [g["coordinates"]]
+            if any(bans.banned([[c[0], c[1]] for c in ln]) for ln in lines if len(ln) > 1):
+                L = sum(B.dist(a, b) for ln in lines for a, b in zip(ln, ln[1:]))
+                nm = p.get("strassenname") or "(ohne Namen)"
+                dropped[nm] = dropped.get(nm, 0) + L
+                km += L / 1000
+                del feats[fid]
+        top = sorted(dropped.items(), key=lambda x: -x[1])[:15]
+        print(f"Fahrverbot laut OSM: {km:.0f} km Nebenstrassen weggelassen, z. B. " + ", ".join(f"{n} ({v / 1000:.1f} km)" for n, v in top))
+    else:
+        print("Hinweis: tools/.cache/overture_access.json fehlt – python3 tools/fetch_access.py ausführen")
 
     # ---- Graph: Knoten an gemeinsamen Punkten, danach Ketten (Grad 2) zusammenfassen
     key = lambda c: (round(c[0], 6), round(c[1], 6))
