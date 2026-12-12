@@ -98,6 +98,8 @@
       <div id="roundOpts" class="round-opts hidden">
         <div class="seg" id="roundUnit"><button data-unit="km" class="active">Distanz</button><button data-unit="h">Fahrzeit</button></div>
         <label class="range"><input type="range" id="roundVal" min="40" max="400" step="10" value="150"><b id="roundLbl">150 km</b></label>
+        <div class="dir-row back-row"><span>🕔 Zurück um</span><input type="time" id="backAt" step="900" aria-label="Zurück um (Uhrzeit)"><button class="btn small ghost" id="backAtClear" title="Uhrzeit entfernen" aria-label="Uhrzeit entfernen">✕</button></div>
+        <small class="hint" id="backAtInfo"></small>
       </div>
       <div id="stichBox" class="stich-box hidden">
         <div class="via-group"><small>🌀 Stichstrassen – hoch und wieder runter</small><div class="pass-picker" id="stichList"></div></div>
@@ -122,6 +124,8 @@
             <div class="seg small" id="minHSeg"><button data-h="0" class="active">alle</button><button data-h="1000">1000 m</button><button data-h="1500">1500 m</button><button data-h="2000">2000 m</button></div></div>
           <label class="toggle-row"><input type="checkbox" id="pauseOn"><span>☕ Pausenstopp einplanen</span><small>Passrestaurant, Hospiz, Café oder Gasthaus etwa zur Halbzeit – 15 bis 30 min eingerechnet</small></label>
         </div>
+        <div class="dir-row"><span>🪨 Schotter</span>
+          <div class="seg small" id="gravelSeg"><button data-g="avoid" class="active">meiden</button><button data-g="never">nur Asphalt</button><button data-g="ok">erlaubt</button></div></div>
         <label class="toggle-row"><input type="checkbox" id="loudOn"><span>🔇 Lärm-Fahrverbote meiden</span><small>für Töffs mit über 95 dB Standgeräusch (Tirol, z. B. Hahntennjoch)</small></label>
         <label class="toggle-row"><input type="checkbox" id="winterOn" checked><span>❄ Wintersperren beachten</span><small id="winterInfo">typische Sperrzeiten der Pässe meiden</small></label>
       </details>

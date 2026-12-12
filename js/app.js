@@ -37,6 +37,12 @@
   // =====================================================================
   // Innerorts 50 / ausserorts 80 km/h (data/zones.json)
   function limitsFor(coords, m) {
+    // weltweit: Tempolimits aus OpenStreetMap (maxspeed, sonst Richtwert je Strassenklasse)
+    const w = state.world;
+    if (w && coords.length && window.PFOsm.contains(w.bbox, { lon: coords[0][0], lat: coords[0][1] })) {
+      if (!m._lim || m._limW !== w.key) { m._lim = window.PFOsm.limits(w.net, coords); m._limW = w.key; }
+      return m._lim;
+    }
     if (!state.zones) return null;
     if (!m._lim) m._lim = state.zones.limits(coords, m.s);
     return m._lim;
@@ -524,8 +530,8 @@
   const actions = {
     setMode(m) { planner.mode = m; if (m !== "ab") planner.points = planner.points.slice(0, m === "ziel" ? 2 : 1); renderPlanner(); recompute(); },
     setProfile(p) { planner.profile = p; renderPlanner(); recompute(); },
-    setUnit(u) { planner.suggestKey = null; planner.unit = u; planner.val = u === "km" ? 150 : 3; renderPlanner(); recompute(); },
-    setVal(v) { planner.suggestKey = null; planner.val = v; renderPlanner(); recompute(true); },
+    setUnit(u) { planner.suggestKey = null; planner.backAt = ""; planner.unit = u; planner.val = u === "km" ? 150 : 3; renderPlanner(); recompute(); },
+    setVal(v) { planner.suggestKey = null; planner.backAt = ""; planner.val = v; renderPlanner(); recompute(true); },
     setPoint(i, p) { planner.points[i] = p; planner.reveal = true; renderPlanner(); recompute(); },
     addPoint(p) {
       if (planner.mode === "ziel") { if (planner.points.length < 2) planner.points.push(p); else planner.points[1] = p; }
@@ -609,7 +615,7 @@
     }[planner.mode];
     $("optSum").textContent = [P.PROFILES[planner.profile].label, loop && planner.onlyCH ? "🇨🇭" : "", loop && planner.pause ? "☕" : "",
       planner.mode === "round" && planner.dir != null ? "🧭 " + DIRS[planner.dir] : "", planner.mode === "round" && planner.passCollect ? "⛰" : "", planner.mode === "round" && planner.stich ? "🌀" : "",
-      loop && planner.minH ? `⛰ ab ${fmt(planner.minH)} m` : "", planner.winter ? "❄" : ""].filter(Boolean).join(" · ");
+      loop && planner.minH ? `⛰ ab ${fmt(planner.minH)} m` : "", planner.gravel === "never" ? "nur Asphalt" : planner.gravel === "ok" ? "🪨 Schotter ok" : "", planner.winter ? "❄" : ""].filter(Boolean).join(" · ");
     if (loop) renderViaLists();
     setSeg("dirSeg", "dir", planner.dir == null ? "" : String(planner.dir));
     $("onlyCH").checked = !!planner.onlyCH;
@@ -617,6 +623,9 @@
     $("winterOn").checked = !!planner.winter;
     $("loudOn").checked = !!planner.loud;
     setSeg("minHSeg", "h", String(planner.minH || 0));
+    setSeg("gravelSeg", "g", planner.gravel || "avoid");
+    $("backAt").value = planner.backAt || "";
+    $("backAtInfo").textContent = planner.backAt ? (hoursUntil(planner.backAt) ? `noch ${fmtH(hoursUntil(planner.backAt))} – Fahrzeit wird laufend angepasst` : "Zeit ist schon vorbei oder zu knapp (mind. 30 min)") : "";
     const cs = closedSummits();
     $("winterInfo").textContent = cs.length ? `Heute typischerweise gesperrt: ${cs.length} Pässe (${cs.slice(0, 6).map((x) => x.name.replace(/-?pass$/i, "")).join(", ")}${cs.length > 6 ? " …" : ""}) – ohne Gewähr, aktuelle Lage vor der Fahrt prüfen` : "Heute sind typischerweise alle Pässe offen – aktuelle Lage vor der Fahrt prüfen";
     $("stichOn").checked = !!planner.stich;
@@ -778,8 +787,24 @@
   ];
   // Einstellungen für Rundtouren (bleiben gespeichert)
   const PREF_KEY = "passfahrt.prefs.v1";
-  try { Object.assign(planner, { dir: null, onlyCH: false, pause: false, sugH: 2, stich: false, winter: true, minH: 0, loud: false }, JSON.parse(localStorage.getItem(PREF_KEY)) || {}); } catch (e) { /* egal */ }
-  const savePrefs = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify({ dir: planner.dir, onlyCH: planner.onlyCH, pause: planner.pause, sugH: planner.sugH, stich: planner.stich, winter: planner.winter, minH: planner.minH, loud: planner.loud })); } catch (e) { /* egal */ } };
+  try { Object.assign(planner, { dir: null, onlyCH: false, pause: false, sugH: 2, stich: false, winter: true, minH: 0, loud: false, gravel: "avoid" }, JSON.parse(localStorage.getItem(PREF_KEY)) || {}); } catch (e) { /* egal */ }
+  planner.backAt = ""; // «Zurück um» gilt nur für heute – nicht speichern
+  const savePrefs = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify({ dir: planner.dir, onlyCH: planner.onlyCH, pause: planner.pause, sugH: planner.sugH, stich: planner.stich, winter: planner.winter, minH: planner.minH, loud: planner.loud, gravel: planner.gravel })); } catch (e) { /* egal */ } };
+  const GRAVEL = { avoid: 3, never: 1e4, ok: 1 }; // Schotter: meiden / nur Asphalt / erlaubt (Adventure)
+  /* «Zurück um 17:00» → verfügbare Stunden ab jetzt (inkl. Pause), auf ¼ h gerundet */
+  function hoursUntil(hhmm) {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm || "");
+    if (!m) return null;
+    const now = window.PF_NOW ? new Date(window.PF_NOW) : new Date();
+    const t = new Date(now); t.setHours(+m[1], +m[2], 0, 0);
+    const h = (t - now) / 3600000;
+    return h < 0.5 ? null : Math.min(10, Math.round(h * 4) / 4);
+  }
+  const applyBackAt = () => {
+    if (!planner.backAt || planner.mode !== "round") return;
+    const h = hoursUntil(planner.backAt);
+    if (h) { planner.unit = "h"; planner.val = h; }
+  };
   const DIRS = { 0: "Norden", 45: "Nordosten", 90: "Osten", 135: "Südosten", 180: "Süden", 225: "Südwesten", 270: "Westen", 315: "Nordwesten" };
   /* Pause: ab 1¼ h Fahrt 15 min, ab 2½ h 30 min – in der Gesamtzeit eingerechnet */
   const pauseMin = (h) => (!planner.pause || h < 1.25 ? 0 : h >= 2.5 ? 30 : 15);
@@ -805,7 +830,7 @@
     // weltweit: keine Bündner Stichstrassen-Liste → «Kurven-Stich» entfällt
     return SUGGEST.filter((x) => !(state.world && x.stich)).concat([{ key: "eigen", icon: "⏲", label: "Eigene Dauer", h: planner.sugH }]);
   }
-  const sugBase = (start) => `${start.lon.toFixed(4)},${start.lat.toFixed(4)}|${planner.profile}|${planner.dir == null ? "-" : planner.dir}|${planner.onlyCH ? 1 : 0}|${planner.winter ? 1 : 0}|${planner.minH || 0}|${planner.loud ? 1 : 0}`;
+  const sugBase = (start) => `${start.lon.toFixed(4)},${start.lat.toFixed(4)}|${planner.profile}|${planner.dir == null ? "-" : planner.dir}|${planner.onlyCH ? 1 : 0}|${planner.winter ? 1 : 0}|${planner.minH || 0}|${planner.loud ? 1 : 0}|${planner.gravel}`;
   const sugKeyOf = (base, it) => `${base}|${it.passes ? 1 : it.stich ? 2 : 0}|${driveH(it.h)}`;
 
   function renderSuggestions() {
@@ -847,7 +872,7 @@
         let netMsg = null;
         if (w && state.sugWorkerNet !== w.key) { netMsg = { key: w.key, data: w.data }; state.sugWorkerNet = w.key; }
         state.sugWorker.postMessage({
-        id: sid, start: { lon: start.lon, lat: start.lat }, profile: planner.profile, net: netMsg, netKey: w ? w.key : null,
+        id: sid, start: { lon: start.lon, lat: start.lat }, profile: planner.profile, net: netMsg, gravel: GRAVEL[planner.gravel] || 3, netKey: w ? w.key : null,
         dir: planner.dir, onlyCH: planner.onlyCH,
         items: todo.map((x) => ({ key: x.ck, h: x.dh, passes: !!x.passes, stich: !!x.stich })),
         summits: routeSummits().map(({ id, lon, lat }) => ({ id, lon, lat })),
@@ -945,25 +970,30 @@
   // ---------- Pausenorte (Overture places, tools/build_pois.py) ----------
   let pois = null, poiGrid = null, poiPromise = null;
   const POI_CELL = 0.01;
-  const POI_CAT = ["Restaurant", "Café", "Gasthaus", "Bar", "Glace"];
+  const POI_CAT = ["Restaurant", "Café", "Gasthaus / Hütte", "Bar / Biergarten", "Glace"];
   function ensurePois() {
     if (!poiPromise) {
-      poiPromise = fetch("data/pois.json").then((r) => r.json()).then((d) => {
-        const sm = allSummits();
-        pois = d.p.map(([x, y, c, n]) => {
-          const lon = x / 1e5, lat = y / 1e5;
-          const pass = sm.find((s) => P.dist(lon, lat, s.lon, s.lat) < 1500);
-          return { lon, lat, c, name: n, pass: pass ? pass.name : null };
-        });
-        poiGrid = new Map();
-        pois.forEach((p, i) => {
-          const k = Math.floor(p.lon / POI_CELL) + ":" + Math.floor(p.lat / POI_CELL);
-          if (!poiGrid.has(k)) poiGrid.set(k, []);
-          poiGrid.get(k).push(i);
-        });
-      }).catch(() => { pois = []; poiGrid = new Map(); });
+      pois = []; poiGrid = new Map();
+      poiPromise = fetch("data/pois.json").then((r) => r.json()).then((d) => addPois(d.p, allSummits())).catch(() => {});
+    }
+    // weltweit: Pausenorte rund um den Start aus OpenStreetMap nachladen (einmal je Gebiet)
+    const w = state.world;
+    if (w) {
+      if (!w.poisP) w.poisP = poiPromise.then(() => window.PFOsm.fetchRegion(w, { kind: "pois" })).then((d) => addPois(d.p, w.passes)).catch(() => { w.poisP = null; });
+      return w.poisP;
     }
     return poiPromise;
+  }
+  function addPois(list, sm) {
+    for (const [x, y, c, n] of list) {
+      const lon = x / 1e5, lat = y / 1e5;
+      const pass = sm.find((q) => P.dist(lon, lat, q.lon, q.lat) < 1500);
+      const k = Math.floor(lon / POI_CELL) + ":" + Math.floor(lat / POI_CELL);
+      if ((poiGrid.get(k) || []).some((i) => pois[i].name === n && P.dist(lon, lat, pois[i].lon, pois[i].lat) < 50)) continue; // doppelt
+      if (!poiGrid.has(k)) poiGrid.set(k, []);
+      poiGrid.get(k).push(pois.length);
+      pois.push({ lon, lat, c, name: n, pass: pass ? pass.name : null });
+    }
   }
   /* Bester Pausenort an der Route: etwa zur Halbzeit, Passhöhen und Hospize bevorzugt */
   function findPause(coords) {
@@ -1066,6 +1096,7 @@
     }
     if (seq !== planner.seq) return;
     applyClosed(net);
+    net.gravelCost = GRAVEL[planner.gravel] || 3;
     let res;
     const normPts = (seq) => seq.map((p) => ({ lon: p.lon, lat: p.lat, name: p.name || passLabel(p.id), pass: p.pass || (p.id && passById(p.id) ? p.id : undefined) }));
     const sel = (ids) => ids.map(passById).filter(Boolean);
@@ -1084,6 +1115,7 @@
       planner.variants = P.pickDistinct(v, 3); planner.variantIdx = 0;
       res = planner.variants[0];
     } else if (planner.mode === "round") {
+      applyBackAt();
       const hDrive = planner.unit === "h" ? driveH(planner.val) : 0; // Fahrzeit ohne Pause
       let km = planner.unit === "km" ? planner.val : hDrive * 48; // Startwert ≈ 48 km/h Schnitt
       const summits = routeSummits();
@@ -2322,6 +2354,13 @@
       planner.nextIsVia = true;
     };
     $("addPass").onclick = () => $("passPicker").classList.toggle("hidden");
+    $("gravelSeg").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; planner.gravel = b.dataset.g; savePrefs(); planner.sugCache.clear(); renderPlanner(); recompute(); };
+    $("backAt").onchange = (e) => {
+      planner.backAt = e.target.value || "";
+      if (planner.backAt && !hoursUntil(planner.backAt)) toast("Diese Zeit ist schon vorbei oder zu knapp – mindestens 30 min ab jetzt.");
+      applyBackAt(); planner.suggestKey = null; savePrefs(); renderPlanner(); recompute();
+    };
+    $("backAtClear").onclick = () => { planner.backAt = ""; savePrefs(); renderPlanner(); };
     $("abProf").onclick = (e) => { const b = e.target.closest("button"); if (b) actions.setProfile(b.dataset.prof); };
     $("swapAB").onclick = () => {
       if (planner.points.length < 2) return toast("Zuerst Start und Ziel setzen.");

@@ -37,6 +37,42 @@ node(w.w)["mountain_pass"="yes"];
 out body qt;`;
   }
 
+  /* Pausenorte: Restaurant, Café, Biergarten, Glace, Berghütte (nur mit Namen) */
+  function poiQuery(b) {
+    const bb = `${b[1].toFixed(4)},${b[0].toFixed(4)},${b[3].toFixed(4)},${b[2].toFixed(4)}`;
+    return `[out:json][timeout:90];
+(node["amenity"~"^(restaurant|cafe|biergarten|ice_cream)$"]["name"](${bb});
+ node["tourism"="alpine_hut"]["name"](${bb}););
+out qt;`;
+  }
+  const POI_C = { restaurant: 0, cafe: 1, alpine_hut: 2, biergarten: 3, ice_cream: 4 };
+  /* → [[x·1e5, y·1e5, Kategorie, Name]] wie data/pois.json */
+  function toPois(json) {
+    const out = [];
+    for (const el of json.elements || []) {
+      if (el.type !== "node" || !el.tags || !el.tags.name) continue;
+      const c = POI_C[el.tags.amenity] != null ? POI_C[el.tags.amenity] : POI_C[el.tags.tourism];
+      if (c == null) continue;
+      out.push([Math.round(el.lon * 1e5), Math.round(el.lat * 1e5), c, el.tags.name]);
+    }
+    return { p: out };
+  }
+
+  /* Tempolimits entlang einer Strecke aus dem OSM-Netz (Format wie PFZones.limits) */
+  const DEF = [120, 90, 80, 70];
+  function limits(net, coords) {
+    const n = coords.length, limit = new Float64Array(n);
+    let cur = 80;
+    for (let i = 0; i < n; i++) {
+      if (i % 8 === 0) {
+        const sn = net.snap(coords[i][0], coords[i][1], { maxCls: 3 });
+        if (sn && sn.d < 80) cur = net.elimit[sn.edge] || DEF[net.ecls[sn.edge]];
+      }
+      limit[i] = cur;
+    }
+    return { limit, zone: new Int32Array(n).fill(-1), towns: [] };
+  }
+
   /* Klasse wie swissTLM3D: 0 Autobahn/Autostrasse, 1 Hauptstrasse, 2 Verbindungsstrasse, 3 Nebenstrasse */
   function klass(t) {
     const h = (t.highway || "").replace(/_link$/, "");
@@ -45,6 +81,23 @@ out body qt;`;
     if (h === "primary") return 1;
     if (h === "secondary") return 2;
     return 3;
+  }
+
+  /* Tempolimit aus maxspeed (km/h); «DE:rural» usw. nach Landesregel, 0 = unbekannt */
+  const ZONE = { urban: 50, rural: { DE: 100, AT: 100, IT: 90, FR: 80, CH: 80, LI: 80, SI: 90, ES: 90, CZ: 90, PL: 90, NL: 80, BE: 70, GB: 97, UK: 97 }, motorway: { DE: 130, AT: 130, IT: 130, FR: 130, CH: 120, ES: 120, GB: 112, UK: 112 }, trunk: 100, living_street: 20, walk: 7, zone30: 30, zone20: 20 };
+  function maxspeed(t) {
+    const v = t["maxspeed:forward"] || t.maxspeed || "";
+    if (!v || v === "signals" || v === "variable") return 0;
+    if (v === "none") return 130;
+    let m = v.match(/^(\d+(?:\.\d+)?)\s*(mph)?/);
+    if (m) return Math.min(130, Math.round(+m[1] * (m[2] ? 1.609 : 1)));
+    m = v.match(/^([A-Z]{2}):(\w+)/);
+    if (m) {
+      const z = ZONE[m[2]];
+      if (typeof z === "number") return z;
+      if (z) return z[m[1]] || (m[2] === "motorway" ? 120 : 90);
+    }
+    return 0;
   }
 
   function simplify(line, tol) {
@@ -106,6 +159,7 @@ out body qt;`;
       let ni = nameIdx.get(nm);
       if (ni == null) { ni = names.length; names.push(nm); nameIdx.set(nm, ni); }
       const gravel = UNPAVED.test(t.surface || "") || /^(grade[2-5])$/.test(t.tracktype || "") ? 1 : 0;
+      const lim = maxspeed(t);
       let from = 0;
       for (let i = 1; i < w.nodes.length; i++) {
         if (i < w.nodes.length - 1 && use.get(w.nodes[i]) < 2) continue;
@@ -125,7 +179,8 @@ out body qt;`;
           mid.push(x - px, y - py); px = x; py = y;
         }
         const e = [a, b, cls, Math.round(L), Math.round(curviness(ln)), ni, mid];
-        if (gravel) e.push(1);
+        if (gravel || lim) e.push(gravel);
+        if (lim) e.push(lim);
         edges.push(e);
       }
     }
@@ -161,22 +216,23 @@ out body qt;`;
   async function fetchRegion(region, opts) {
     opts = opts || {};
     const doFetch = opts.fetch || fetch;
-    const cacheKey = "https://passfahrt.local/osm/v1/" + region.key;
+    const pois = opts.kind === "pois";
+    const cacheKey = `https://passfahrt.local/osm/${pois ? "pois" : "v2"}/` + region.key;
     let cache = null;
     try { cache = typeof caches !== "undefined" ? await caches.open("passfahrt-osm") : null; } catch (e) { cache = null; }
     if (cache) {
       const hit = await cache.match(cacheKey);
       if (hit && Date.now() - (+hit.headers.get("x-time") || 0) < 14 * 864e5) return hit.json();
     }
-    const body = "data=" + encodeURIComponent(query(region.bbox));
+    const body = "data=" + encodeURIComponent(pois ? poiQuery(region.bbox) : query(region.bbox));
     let lastErr = null;
     for (const url of opts.endpoints || ENDPOINTS) {
       try {
         const res = await doFetch(url, { method: "POST", body, headers: { "Content-Type": "application/x-www-form-urlencoded" } });
         if (!res.ok) { lastErr = new Error(`${url}: HTTP ${res.status}`); continue; }
         const json = await res.json();
-        if (!json.elements || !json.elements.length) { lastErr = new Error("keine Strassen im Gebiet"); continue; }
-        const data = toNetwork(json);
+        if (!json.elements || (!pois && !json.elements.length)) { lastErr = new Error("keine Strassen im Gebiet"); continue; }
+        const data = pois ? toPois(json) : toNetwork(json);
         if (cache) {
           try { await cache.put(cacheKey, new Response(JSON.stringify(data), { headers: { "Content-Type": "application/json", "x-time": String(Date.now()) } })); } catch (e) { /* Speicher voll – egal */ }
         }
@@ -186,5 +242,5 @@ out body qt;`;
     throw lastErr || new Error("Strassendaten nicht erreichbar");
   }
 
-  return { query, toNetwork, regionFor, fetchRegion, contains, klass, curviness, simplify, ENDPOINTS };
+  return { query, poiQuery, toPois, limits, maxspeed, toNetwork, regionFor, fetchRegion, contains, klass, curviness, simplify, ENDPOINTS };
 });

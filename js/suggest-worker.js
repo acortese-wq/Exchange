@@ -2,7 +2,7 @@
  * Urheber: Alessandro Cortese
  */
 /* global importScripts, PFRouter, PFMetrics, PFZones */
-importScripts("router.js", "metrics.js", "zones.js");
+importScripts("router.js", "metrics.js", "zones.js", "osmnet.js");
 
 const regions = new Map(); // Strassennetze aus OpenStreetMap (weltweit), vom Hauptprogramm geschickt
 
@@ -15,22 +15,24 @@ const ready = Promise.all([
   fetch("../data/zones.json").then((r) => r.json()).then((d) => (zones = new PFZones.Zones(d))).catch(() => null),
 ]);
 
-function estimate(coords, veh) {
+function estimate(coords, veh, wnet) {
   const c = PFRouter.resample(coords, 12).map((p) => [p[0], p[1], 0]);
   const m = PFMetrics.analyze(c);
   const o = Object.assign({}, veh);
-  if (zones) o.limit = zones.limits(c, m.s).limit;
+  if (wnet) o.limit = PFOsm.limits(wnet, c).limit; // weltweit: maxspeed aus OpenStreetMap
+  else if (zones) o.limit = zones.limits(c, m.s).limit;
   return { time: PFMetrics.speedProfile(c, m, o).total, curves: m.curvesPerKm };
 }
 
 let latest = 0;
 self.onmessage = async (e) => {
-  const { id, start, profile, items, summits, ends, veh, dir, onlyCH, closed, netKey } = e.data;
+  const { id, start, profile, items, summits, ends, veh, dir, onlyCH, closed, netKey, gravel } = e.data;
   if (e.data.net) { regions.set(e.data.net.key, new PFRouter.Network(e.data.net.data)); if (regions.size > 3) regions.delete(regions.keys().next().value); }
   const bearing = dir == null ? null : (dir * Math.PI) / 180;
   latest = Math.max(latest, id);
   await ready;
   const net = (netKey && regions.get(netKey)) || base;
+  net.gravelCost = gravel || 3;
   if (net.setClosed) net.setClosed(closed || []); // typische Wintersperren meiden
   for (const it of items) {
     await new Promise((r) => setTimeout(r, 0)); // neue Aufträge annehmen
@@ -51,7 +53,7 @@ self.onmessage = async (e) => {
         const v = gen(km);
         if (!v.length) break;
         // wie ein Töfffahrer: unter den Varianten, die zeitlich passen (±15 %), die kurvigste nach vorne
-        const ev = v.slice(0, 6).map((r) => ({ r, e: estimate(r.coords, veh) }));
+        const ev = v.slice(0, 6).map((r) => ({ r, e: estimate(r.coords, veh, net !== base ? net : null) }));
         const fit = (x) => Math.abs(x.e.time - T) / T < 0.15;
         ev.sort((x, y) => (fit(y) - fit(x)) || (fit(x) ? y.e.curves - x.e.curves : Math.abs(x.e.time - T) - Math.abs(y.e.time - T)));
         const top = ev[0];

@@ -66,11 +66,13 @@
       this.ecls = new Uint8Array(E); this.elen = new Float32Array(E); this.ecurv = new Float32Array(E);
       this.ename = new Int32Array(E);
       this.egravel = new Uint8Array(E); // kurze Naturbelag-Verbindung (tools/connect_network.py)
+      this.elimit = new Uint8Array(E); // Tempolimit km/h (OpenStreetMap maxspeed, 0 = unbekannt)
+      this.gravelCost = 3; // Schotter: 3 = meiden, 1 = erlaubt, 1e4 = nie
       this.emid = data.edges.map((e) => e[6]);
       this.names = data.names;
       const deg = new Int32Array(nn + 1);
       data.edges.forEach((e, i) => {
-        this.ea[i] = e[0]; this.eb[i] = e[1]; this.ecls[i] = e[2]; this.elen[i] = e[3]; this.ecurv[i] = e[4]; this.ename[i] = e[5]; this.egravel[i] = e[7] ? 1 : 0;
+        this.ea[i] = e[0]; this.eb[i] = e[1]; this.ecls[i] = e[2]; this.elen[i] = e[3]; this.ecurv[i] = e[4]; this.ename[i] = e[5]; this.egravel[i] = e[7] ? 1 : 0; this.elimit[i] = e[8] || 0;
         deg[e[0]]++; deg[e[1]]++;
       });
       this.off = new Int32Array(nn + 1);
@@ -141,12 +143,12 @@
       const c = this.ecls[i];
       const curvPerKm = this.ecurv[i] / Math.max(L / 1000, 0.05);
       // Fahrzeit: kurvige Strassen sind langsamer
-      const v = SPEED[c] / (1 + Math.min(curvPerKm, 900) / 450);
+      const v = (this.elimit[i] ? Math.min(SPEED[c] * 1.1, this.elimit[i]) : SPEED[c]) / (1 + Math.min(curvPerKm, 900) / 450);
       let cost = (L / 1000 / v) * 3600;
       cost *= P.cls[c];
       if (P.curvy) cost *= Math.max(P.min, 1 - P.curvy * Math.min(1, curvPerKm / 350));
       if (penalty && penalty.has(i)) cost *= penalty.factor || 20; // möglichst nie zweimal dieselbe Strasse
-      if (this.egravel[i]) cost *= 3; // Naturbelag nur, wenn es keinen Asphalt-Weg gibt
+      if (this.egravel[i]) cost *= this.gravelCost; // Naturbelag: meiden (Standard), nie oder erlaubt (Adventure-Töff)
       if (this._noAbroad && (this.abroad[this.ea[i]] | this.abroad[this.eb[i]])) cost *= 400; // «ohne Zoll»: Ausland meiden
       if (this.eclosed && this.eclosed[i]) cost *= 300; // Pass mit (typischer) Wintersperre: nur wenn es nicht anders geht
       return cost;

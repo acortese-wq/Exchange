@@ -413,11 +413,11 @@ test("Weltweit: Rundtour von überall – Strassen aus OpenStreetMap, Höhen aus
   const srv = await serve();
   const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
   const errors = [];
-  let overpass = 0;
+  let overpass = 0, poiQ = 0;
   try {
     const ctx = await browser.newContext({ ...devices["iPhone SE"] });
     const page = await ctx.newPage();
-    await page.addInitScript(() => { window.PF_TODAY = "2026-07-15"; window.PF_FORCE_OSM = true; });
+    await page.addInitScript(() => { window.PF_TODAY = "2026-07-15"; window.PF_NOW = "2026-07-15T10:00:00"; window.PF_FORCE_OSM = true; });
     page.on("pageerror", (e) => errors.push(e.message));
     if (process.env.CESIUM_DIR) {
       await page.route(/cdn\.jsdelivr\.net\/npm\/cesium@[^/]+\/Build\/Cesium\/(.*)/, (route) => {
@@ -432,7 +432,16 @@ test("Weltweit: Rundtour von überall – Strassen aus OpenStreetMap, Höhen aus
       if (/overpass-api\.de/.test(route.request().url())) return route.fulfill({ status: 429, body: "busy" });
       const q = decodeURIComponent(route.request().postData().replace(/^data=/, ""));
       const m = q.match(/\(([\d.]+),([\d.]+),([\d.]+),([\d.]+)\)/);
-      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(fixture([+m[2], +m[1], +m[4], +m[3]])) });
+      const bb = [+m[2], +m[1], +m[4], +m[3]];
+      if (/amenity/.test(q)) {
+        // Pausenorte: aus data/pois.json im Gebiet, als OSM-Knoten
+        poiQ++;
+        const CAT = ["restaurant", "cafe", "restaurant", "biergarten", "ice_cream"];
+        const els = require("../data/pois.json").p.filter(([x, y]) => x / 1e5 > bb[0] && x / 1e5 < bb[2] && y / 1e5 > bb[1] && y / 1e5 < bb[3])
+          .map(([x, y, c, n], i) => ({ type: "node", id: i + 1, lon: x / 1e5, lat: y / 1e5, tags: { amenity: CAT[c], name: "OSM " + n } }));
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ elements: els }) });
+      }
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(fixture(bb)) });
     });
     await page.route(/photon\.komoot\.io/, (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ features: [] }) }));
     await page.goto(`http://localhost:${srv.address().port}/`);
@@ -453,6 +462,19 @@ test("Weltweit: Rundtour von überall – Strassen aus OpenStreetMap, Höhen aus
     assert.ok(info.maxH > 1500 && info.maxH < 3200, `Höhe ${info.maxH}`);
     assert.match(info.note, /OpenStreetMap/);
     assert.ok(overpass >= 2 && overpass <= 3, `Overpass-Abfragen: ${overpass}`); // einmal laden, dann wiederverwenden
+    // «Zurück um 13:30» (jetzt 10:00) → 3,5 Std.; Pausenstopp mit Pausenorten aus OpenStreetMap
+    await page.evaluate(() => { const el = document.getElementById("backAt"); el.value = "13:30"; el.dispatchEvent(new Event("change")); });
+    assert.equal(await page.evaluate(() => window.__pf.planner.val), 3.5);
+    assert.match(await page.textContent("#backAtInfo"), /3 h 30/);
+    await page.evaluate(() => { document.getElementById("moreOpts").open = true; document.getElementById("pauseOn").click(); });
+    await page.waitForFunction(() => { const r = window.__pf.planner.result; return r && r.heights && r.pause; }, null, { timeout: 180000 });
+    assert.ok(await page.evaluate(() => window.__pf.planner.result.pause.name.length > 2));
+    assert.ok(poiQ >= 1);
+    // Schotter: nur Asphalt
+    await page.evaluate(() => document.querySelector('#gravelSeg [data-g="never"]').click());
+    assert.equal(await page.evaluate(() => window.__pf.planner.gravel), "never");
+    await page.waitForFunction(() => { const r = window.__pf.planner.result; return r && r.heights; }, null, { timeout: 180000 });
+    assert.ok(await page.evaluate(() => !(window.__pf.planner.result.raw.gravelM > 0)));
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

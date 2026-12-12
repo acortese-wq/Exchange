@@ -50,3 +50,37 @@ test("Weltweit: Laden mit Ausweich-Server", async () => {
   assert.deepEqual(calls, ["https://a/x", "https://b/x"]);
   assert.ok(data.edges.length > 2000);
 });
+
+test("Weltweit: Tempolimits, Pausenorte, Schotter-Schalter", () => {
+  assert.equal(O.maxspeed({ maxspeed: "60" }), 60);
+  assert.equal(O.maxspeed({ maxspeed: "40 mph" }), 64);
+  assert.equal(O.maxspeed({ maxspeed: "DE:rural" }), 100);
+  assert.equal(O.maxspeed({ maxspeed: "IT:urban" }), 50);
+  assert.equal(O.maxspeed({}), 0);
+  const json = { elements: [
+    { type: "way", id: 1, nodes: [1, 2, 3], geometry: [{ lon: 9, lat: 46 }, { lon: 9.005, lat: 46.002 }, { lon: 9.01, lat: 46 }], tags: { highway: "secondary", maxspeed: "70" } },
+    { type: "way", id: 2, nodes: [3, 4], geometry: [{ lon: 9.01, lat: 46 }, { lon: 9.02, lat: 46 }], tags: { highway: "unclassified", surface: "gravel" } },
+    { type: "way", id: 3, nodes: [1, 5, 4], geometry: [{ lon: 9, lat: 46 }, { lon: 9.01, lat: 45.99 }, { lon: 9.02, lat: 46 }], tags: { highway: "tertiary" } },
+    { type: "way", id: 4, nodes: [4, 6], geometry: [{ lon: 9.02, lat: 46 }, { lon: 9.03, lat: 46 }], tags: { highway: "secondary" } },
+    { type: "way", id: 5, nodes: [7, 1], geometry: [{ lon: 8.99, lat: 46 }, { lon: 9, lat: 46 }], tags: { highway: "secondary" } },
+  ] };
+  const d = O.toNetwork(json);
+  const net = new P.Network(d);
+  assert.equal(net.elimit[0], 70);
+  assert.equal(net.egravel[1], 1);
+  // Schotter erlaubt → kurzer Weg über den Schotter; nie → Umweg über Asphalt
+  net.gravelCost = 1;
+  const a = net.route([[8.99, 46], [9.03, 46]], "fast", {});
+  net.gravelCost = 1e4;
+  const b = net.route([[8.99, 46], [9.03, 46]], "fast", {});
+  assert.ok(a.gravelM > 0 && b.gravelM === 0, `${a.gravelM} / ${b.gravelM}`);
+  const lim = O.limits(net, [[9.005, 46.002], [9.006, 46.0019]]);
+  assert.equal(lim.limit[0], 70);
+  const p = O.toPois({ elements: [
+    { type: "node", lon: 9.1, lat: 46.1, tags: { amenity: "cafe", name: "Café Alpina" } },
+    { type: "node", lon: 9.2, lat: 46.2, tags: { tourism: "alpine_hut", name: "Hütte" } },
+    { type: "node", lon: 9.3, lat: 46.3, tags: { amenity: "cafe" } },
+  ] });
+  assert.deepEqual(p.p, [[910000, 4610000, 1, "Café Alpina"], [920000, 4620000, 2, "Hütte"]]);
+  assert.match(O.poiQuery([9, 46, 10, 47]), /alpine_hut/);
+});

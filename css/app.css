@@ -443,3 +443,5 @@ button, .chip, .card, .btn, .tab, a, label, select { touch-action: manipulation;
 .steps li b { display: block; font-weight: 500; font-size: 14px; }
 .steps li small { color: var(--muted); font-size: 12px; }
 .steps li.end { cursor: default; }
+.back-row input[type="time"] { background: var(--panel); color: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; font: inherit; color-scheme: dark; }
+.back-row { margin-top: 6px; }

@@ -68,6 +68,10 @@ Messwerte sind aus Geodaten berechnet, Sperrzeiten sind Erfahrungswerte – vor 
 - Wie ein Töfffahrer: Standard ist eine Runde nach **Fahrzeit (3 Std.)**, Autobahn wird gemieden, keine Strasse doppelt, und unter den zeitlich passenden Varianten steht die **kurvigste** vorne. «Pässe-Jagd» nutzt die Passhöhen aus OpenStreetMap.
 - Höhenprofil und 3D-Gelände ausserhalb der Schweiz: **Terrain Tiles** (AWS Open Data, `js/world-terrain.js`).
 - Ortssuche weltweit über Photon (komoot, OpenStreetMap).
+- **☕ Pausenstopp weltweit**: Restaurants, Cafés, Biergärten, Glace und Berghütten rund um den Start aus OpenStreetMap (nur wenn der Pausenstopp eingeschaltet ist).
+- **Tempolimits aus OpenStreetMap** (maxspeed, auch «DE:rural», «IT:urban» usw. nach Landesregel) – für Fahrzeit und Routing.
+- **🪨 Schotter: meiden / nur Asphalt / erlaubt** (Adventure-Töff) – gilt auch im eingebauten Netz.
+- **🕔 Zurück um …**: Uhrzeit wählen statt Dauer – die Fahrzeit (inkl. Pause) wird ab jetzt berechnet.
 
 ## Neu: Routenplaner, San Bernardino–Lukmanier, Handy-Bedienung
 
